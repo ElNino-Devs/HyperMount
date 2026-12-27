@@ -61,6 +61,10 @@
 #define SM_API_LOG_MAX_BYTES (256u * 1024u)
 #define SM_API_PKG_START_TIMEOUT_US (30ull * 1000000ull)
 
+static int query_addcont_installed(const char *title_id, const char *content_id,
+                                   int *installed, int *raw_result,
+                                   int *raw_installed);
+
 extern unsigned char web_index_html[];
 extern unsigned int web_index_html_len;
 extern unsigned char smp_icon_png[];
@@ -2990,8 +2994,9 @@ static void handle_content_uninstall(struct MHD_Connection *connection,
       status = errno != 0 ? errno : ENOENT;
   }
   if (!status && dlc) {
-    int installed = 0;
-    native_status = sceAppInstUtilGetAddcontInstalledStatus(cid, &installed);
+    int installed = 0, raw_result = 0, raw_installed = 0;
+    native_status = query_addcont_installed(title_id, cid, &installed,
+                                            &raw_result, &raw_installed);
     if (native_status) status = EIO;
     else if (installed != SM_PKG_ADDCONT_INSTALLED) status = ENOENT;
   }
@@ -5123,6 +5128,59 @@ static int wait_for_package_poll(pkg_job_context_t *ctx) {
   return 0;
 }
 
+static bool addcont_info_list_contains(const char *title_id,
+                                        const char *content_id) {
+  enum { PAGE = 16, LIMIT = 256 };
+  sm_pkg_native_addcont_t page[PAGE];
+  uint64_t total = 0;
+  size_t offset = 0;
+  while (offset < LIMIT) {
+    memset(page, 0, sizeof(page));
+    if (sceAppInstUtilGetAddcontInfoList2(title_id, 0, (int)offset, PAGE,
+                                           page, &total) || total > INT64_MAX)
+      return false;
+    size_t count = total > offset ? (size_t)(total - offset) : 0;
+    if (count > PAGE) count = PAGE;
+    for (size_t i = 0; i < count; ++i) {
+      page[i].content_id[sizeof(page[i].content_id) - 1] = 0;
+      if (!strcmp(page[i].content_id, content_id)) return true;
+    }
+    if (!count) return false;
+    offset += count;
+    if (offset >= total) return false;
+  }
+  return false;
+}
+
+// Firmware 14.x can keep returning SM_PKG_NATIVE_CONTENT_NOT_FOUND from
+// GetAddcontInstalledStatus after the add-on is already in addcont.db and the
+// native add-on list. Confirm through the list before treating it as missing.
+static int query_addcont_installed(const char *title_id,
+                                   const char *content_id, int *installed,
+                                   int *raw_result, int *raw_installed) {
+  int value = 0;
+  int result = sceAppInstUtilGetAddcontInstalledStatus(content_id, &value);
+  if (raw_result) *raw_result = result;
+  if (raw_installed) *raw_installed = value;
+  if (installed) *installed = 0;
+  if (!result && value == SM_PKG_ADDCONT_INSTALLED) {
+    if (installed) *installed = value;
+    return 0;
+  }
+  if (!result || result == SM_PKG_NATIVE_CONTENT_NOT_FOUND) {
+    if (addcont_info_list_contains(title_id, content_id)) {
+      if (installed) *installed = SM_PKG_ADDCONT_INSTALLED;
+      return 0;
+    }
+  }
+  if (!result) {
+    if (installed) *installed = value;
+    return 0;
+  }
+  if (result == SM_PKG_NATIVE_CONTENT_NOT_FOUND) return 0;
+  return result;
+}
+
 typedef struct {
   atomic_bool done;
   int result;
@@ -5205,6 +5263,7 @@ static void *package_install_thread(void *opaque) {
     pthread_mutex_unlock(&g_storage_job.mutex);
     int status = 0;
     int native_result = 0;
+    int addcont_raw_result = 0, addcont_raw_state = 0;
     sm_pkg_native_status_t native_status = {0};
     sm_pkg_native_status_t previous_general = {0};
     bool general_snapshot = false, replacement_observed = false;
@@ -5362,13 +5421,11 @@ static void *package_install_thread(void *opaque) {
           (!strcmp(native_status.status, "none") || !strcmp(native_status.status, "completed") ||
            !strcmp(native_status.status, "playable"))) {
         phase = "poll_addcont";
-        native_result = sceAppInstUtilGetAddcontInstalledStatus(submission.info.content_id, &installed);
-        // A new DLC need not have an installed-content record yet. Keep its
-        // source alive and follow the install task until promotion is confirmed.
-        if (native_result == SM_PKG_NATIVE_CONTENT_NOT_FOUND) {
-          installed = 0;
-          native_result = 0;
-        }
+        // A new DLC need not have an installed-content record yet; also
+        // reconcile firmware 14.x getter misses with the native add-on list.
+        native_result = query_addcont_installed(info.title_id,
+            submission.info.content_id, &installed,
+            &addcont_raw_result, &addcont_raw_state);
         if (native_result) { status = EIO; break; }
         phase = "poll";
       }
@@ -5469,7 +5526,8 @@ static void *package_install_thread(void *opaque) {
                 "source=%s status=%d source_error=%d native=0x%08X "
                 "state='%.16s' error=0x%08X type='%.9s' detail='%.160s' "
                 "downloaded=%llu total=%llu served=%llu copy_only=%u copy_percent=%d task_type=%d platform=%d "
-                "last_downloaded=%llu last_total=%llu source_size=%llu",
+                "last_downloaded=%llu last_total=%llu source_size=%llu"
+                " addcont_raw=0x%08X addcont_state=%d",
                 (unsigned long long)id, info.title_id, (unsigned)info.pkg_kind, phase,
                 source, status, ctx.failure, (unsigned)native_result,
                 native_status.status, (unsigned)native_status.error.code,
@@ -5479,7 +5537,8 @@ static void *package_install_thread(void *opaque) {
                 (unsigned long long)ctx.bytes, (unsigned)native_status.copy_only,
                 native_status.local_copy_percent, task_type, task_platform,
                 (unsigned long long)ctx.sample_bytes, (unsigned long long)ctx.sample_total,
-                (unsigned long long)info.source_size);
+                (unsigned long long)info.source_size,
+                (unsigned)addcont_raw_result, addcont_raw_state);
     }
     if (ctx.stream) sm_pkg_stream_stop(ctx.stream);
     // Close streamed sources and cancel native work before joining submission.
