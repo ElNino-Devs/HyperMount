@@ -15,6 +15,7 @@
 #include <unistd.h>
 
 #include "sm_dlc_backport.h"
+#include "sm_appdb.h"
 #include "sm_dlc_emu_assets.h"
 #include "sm_dlc_extract.h"
 #include "sm_limits.h"
@@ -549,6 +550,107 @@ bool sm_dlc_backport_clear_title(const char *title_id) {
   return ok;
 }
 
-void sm_dlc_backport_shutdown(void) {
+bool sm_dlc_backport_get_status(const char *title_id,
+                                sm_dlc_backport_status_t *out) {
+  if (!out) return false;
+  memset(out, 0, sizeof(*out));
+  if (!title_id || title_id[0] == '\0' ||
+      strlen(title_id) >= DLC_MAX_TITLE_ID)
+    return false;
+  dlc_entry_t *entries = calloc(DLC_MAX_ENTRIES, sizeof(dlc_entry_t));
+  if (!entries) return false;
+  pthread_mutex_lock(&g_dlc_backport_mutex);
+  size_t count = collect_installed_dlc(title_id, entries, DLC_MAX_ENTRIES);
+  out->dlc_count = count;
+  if (!resolve_backport_path_for_title(title_id, NULL, out->backport_path)) {
+    int n = snprintf(out->backport_path, sizeof(out->backport_path), "%s/%s",
+                     INSTALLED_BACKPORTS_PATH, title_id);
+    if (n <= 0 || (size_t)n >= sizeof(out->backport_path))
+      out->backport_path[0] = '\0';
+  }
+  char cache_root[MAX_PATH];
+  if (ensure_title_cache_root(title_id, cache_root)) {
+    char state_path[MAX_PATH], state_text[DLC_MAX_SIZE];
+    int n = snprintf(state_path, sizeof(state_path), "%s/state", cache_root);
+    if (n > 0 && (size_t)n < sizeof(state_path) &&
+        read_text_file(state_path, state_text, sizeof(state_text), NULL) &&
+        count > 0) {
+      char expected[DLC_MAX_SIZE];
+      build_state_text(title_id, entries, count, expected, sizeof(expected));
+      if (strcmp(state_text, expected) == 0 &&
+          verify_backport_ready(out->backport_path, count)) {
+        out->prepared = true;
+        strlcpy(out->state, "ready", sizeof(out->state));
+      } else {
+        strlcpy(out->state, "stale", sizeof(out->state));
+      }
+    } else if (count == 0) {
+      strlcpy(out->state, "no_dlc", sizeof(out->state));
+      out->prepared = true;
+    } else {
+      strlcpy(out->state, "pending", sizeof(out->state));
+    }
+  } else {
+    strlcpy(out->state, "no_cache", sizeof(out->state));
+  }
+  pthread_mutex_unlock(&g_dlc_backport_mutex);
+  free(entries);
+  return true;
+}
+
+bool sm_dlc_backport_prepare_all_installed(void) {
+  sm_app_db_game_info_t *entries = NULL;
+  size_t count = 0;
+  if (!app_db_game_info_snapshot(&entries, &count)) return false;
+  bool any = false;
+  for (size_t i = 0; i < count; ++i) {
+    if (g_dlc_backport_stopping || should_stop_requested()) break;
+    if (runtime_sleep_mode_active()) break;
+    if (strncmp(entries[i].title_id, "PPSA", 4) != 0) continue;
+    if (entries[i].metadata_path[0] &&
+        strncmp(entries[i].metadata_path, "/user/appmeta", 13) != 0)
+      continue;
+    if (sm_dlc_backport_prepare_title(entries[i].title_id)) any = true;
+  }
+  free(entries);
+  return any;
+}
+
+static void *dlc_backport_worker(void *arg) {
+  (void)arg;
+  while (!g_dlc_backport_stopping && !should_stop_requested()) {
+    if (!runtime_sleep_mode_active()) {
+      (void)sm_dlc_backport_prepare_all_installed();
+    }
+    for (int i = 0; i < 60 && !g_dlc_backport_stopping &&
+                    !should_stop_requested(); ++i) {
+      if (runtime_sleep_mode_active()) break;
+      usleep(1000000);
+    }
+  }
+  return NULL;
+}
+
+static pthread_t g_dlc_worker;
+static bool g_dlc_worker_started = false;
+
+void sm_dlc_backport_start(void) {
+  if (g_dlc_worker_started) return;
+  g_dlc_backport_stopping = false;
+  if (pthread_create(&g_dlc_worker, NULL, dlc_backport_worker, NULL) == 0)
+    g_dlc_worker_started = true;
+  else
+    log_debug("  [DLC] background worker unavailable: %s", strerror(errno));
+}
+
+void sm_dlc_backport_stop(void) {
   g_dlc_backport_stopping = true;
+  if (g_dlc_worker_started) {
+    pthread_join(g_dlc_worker, NULL);
+    g_dlc_worker_started = false;
+  }
+}
+
+void sm_dlc_backport_shutdown(void) {
+  sm_dlc_backport_stop();
 }

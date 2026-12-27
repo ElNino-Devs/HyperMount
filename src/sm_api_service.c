@@ -13,6 +13,7 @@
 #include "sm_api_service.h"
 #include "sm_appdb.h"
 #include "sm_config_mount.h"
+#include "sm_dlc_backport.h"
 #include "sm_filesystem.h"
 #include "sm_game_cache.h"
 #include "sm_game_lifecycle.h"
@@ -1911,6 +1912,48 @@ static bool add_game_content_info(struct json_object *item, const char *title_id
       add_json_bool(item, "dlc_info_truncated", !dlc_status && offset < total);
 }
 
+static void handle_dlc_request(struct MHD_Connection *connection,
+                               struct json_object *request) {
+  const char *title_id = get_title_id(request);
+  if (!title_id) {
+    send_error_response(connection, 400, EINVAL,
+                        "title_id must be a valid PS4 or PS5 title ID");
+    return;
+  }
+  const char *action = "status";
+  struct json_object *value = NULL;
+  if (json_object_object_get_ex(request, "action", &value) &&
+      json_object_is_type(value, json_type_string))
+    action = json_object_get_string(value);
+  if (!strcmp(action, "prepare")) {
+    if (!sm_dlc_backport_prepare_title(title_id)) {
+      send_error_response(connection, operation_http_status(EIO), EIO, "dlc_backport_failed");
+      return;
+    }
+  } else if (strcmp(action, "status") != 0) {
+    send_error_response(connection, 400, EINVAL,
+                        "action must be status or prepare");
+    return;
+  }
+  sm_dlc_backport_status_t st;
+  if (!sm_dlc_backport_get_status(title_id, &st)) {
+    send_error_response(connection, 400, EINVAL, "invalid title_id");
+    return;
+  }
+  struct json_object *response = new_status_response(0);
+  if (!response || !add_json_string(response, "title_id", title_id) ||
+      !add_json_bool(response, "prepared", st.prepared) ||
+      !add_json_int(response, "dlc_count", (int64_t)st.dlc_count) ||
+      !add_json_string(response, "state", st.state) ||
+      !add_json_string(response, "backport_path", st.backport_path)) {
+    if (response) json_object_put(response);
+    send_out_of_memory_response(connection);
+    return;
+  }
+  (void)send_json_object(connection, 200, response);
+  json_object_put(response);
+}
+
 static void handle_game_info(struct MHD_Connection *connection,
                              struct json_object *request) {
   const char *title_id = get_title_id(request);
@@ -3137,6 +3180,8 @@ static void dispatch_request(struct MHD_Connection *connection,
     handle_games(connection, json);
   } else if (strcmp(route, SM_API_ROUTE_GAME_INFO) == 0) {
     handle_game_info(connection, json);
+  } else if (strcmp(route, SM_API_ROUTE_DLC) == 0) {
+    handle_dlc_request(connection, json);
   } else if (strcmp(route, SM_API_ROUTE_GAME_FAKELIB) == 0) {
     handle_game_fakelib(connection, json);
   } else if (strcmp(route, SM_API_ROUTE_MOUNT) == 0) {
@@ -5557,6 +5602,8 @@ static void *package_install_thread(void *opaque) {
     if (!status) {
       installed_any = true;
       invalidate_app_db_title_cache();
+      if (info.title_id[0])
+        (void)sm_dlc_backport_prepare_title(info.title_id);
     }
     pthread_mutex_lock(&g_storage_job.mutex);
     g_storage_job.native_status = native_status.error.code ? native_status.error.code : native_result;

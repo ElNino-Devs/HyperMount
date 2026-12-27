@@ -18,6 +18,7 @@
 #include "sm_shellcore_service.h"
 #include "sm_shell_icon.h"
 #include "sm_config_mount.h"
+#include "sm_dlc_backport.h"
 #include "sm_game_lifecycle.h"
 #include "sm_mount_device.h"
 #include "sm_filesystem.h"
@@ -684,11 +685,13 @@ int main(void) {
     goto shutdown;
   }
   log_debug("[STARTUP] scanner startup sync done");
+  sm_dlc_backport_start();
   if (!sm_api_service_start())
     log_debug("  [API] HTTP/JSON service unavailable: %s", strerror(errno));
   sm_scanner_run_loop();
 
 shutdown:
+  sm_dlc_backport_stop();
   sm_ampr_updater_stop();
   sm_api_service_stop();
   // Stop ShellCore producers before their lifecycle and mount-state owners.

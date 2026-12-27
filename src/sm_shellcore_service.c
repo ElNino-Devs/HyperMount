@@ -6,6 +6,7 @@
 #include <sys/un.h>
 
 #include "sm_filesystem.h"
+#include "sm_dlc_backport.h"
 #include "sm_fakelib.h"
 #include "sm_game_lifecycle.h"
 #include "sm_gameinfo.h"
@@ -1145,6 +1146,7 @@ static int handle_sandbox_ready_request(const char *title_id) {
     return 0;
 
   errno = 0;
+  (void)sm_dlc_backport_prepare_title(effective_title_id);
   bool package_ready =
       sm_pkg_backport_on_sandbox_ready(effective_title_id);
   int package_status = package_ready ? 0 : (errno != 0 ? errno : EIO);

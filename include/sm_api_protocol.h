@@ -41,6 +41,7 @@
 #define SM_API_ROUTE_DIRECTORY_CREATE "/api/v1/files/mkdir"
 #define SM_API_ROUTE_SOURCE_INSTALL "/api/v1/sources/install"
 #define SM_API_ROUTE_SOURCE_DELETE "/api/v1/sources/delete"
+#define SM_API_ROUTE_DLC "/api/v1/dlc"
 #define SM_API_ROUTE_BACKPORT_INSTALL "/api/v1/backports/install"
 #define SM_API_ROUTE_BACKPORT_DELETE "/api/v1/backports/delete"
 #define SM_API_ROUTE_PACKAGE_INSTALL "/api/v1/packages/install"
