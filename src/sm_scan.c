@@ -717,11 +717,15 @@ static void scan_executable_prx_literals(const char *path,
   int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
   if (fd < 0)
     return;
-  unsigned char buffer[65536];
+  unsigned char *buffer = malloc(65536);
+  if (!buffer) {
+    close(fd);
+    return;
+  }
   char token[256];
   size_t token_length = 0;
   for (;;) {
-    ssize_t count = read(fd, buffer, sizeof(buffer));
+    ssize_t count = read(fd, buffer, 65536);
     if (count < 0) {
       if (errno == EINTR)
         continue;
@@ -743,6 +747,7 @@ static void scan_executable_prx_literals(const char *path,
         token[token_length] = '\0';
         token_length = 0;
         if (!module_alias_add(aliases, alias_count, token)) {
+          free(buffer);
           close(fd);
           return;
         }
@@ -753,6 +758,7 @@ static void scan_executable_prx_literals(const char *path,
     token[token_length] = '\0';
     (void)module_alias_add(aliases, alias_count, token);
   }
+  free(buffer);
   close(fd);
 }
 
