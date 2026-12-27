@@ -167,10 +167,12 @@ static bool copy_file_contents(const char *src, const char *dst) {
     close(in);
     return false;
   }
-  unsigned char buf[65536];
+  size_t buf_size = 65536;
+  unsigned char *buf = malloc(buf_size);
+  if (!buf) { close(in); close(out); unlink(dst); return false; }
   bool ok = true;
   for (;;) {
-    ssize_t n = read(in, buf, sizeof(buf));
+    ssize_t n = read(in, buf, buf_size);
     if (n < 0) {
       if (errno == EINTR) continue;
       ok = false;
@@ -179,6 +181,7 @@ static bool copy_file_contents(const char *src, const char *dst) {
     if (n == 0) break;
     if (!write_all_fd(out, buf, (size_t)n)) { ok = false; break; }
   }
+  free(buf);
   if (close(in) != 0) ok = false;
   if (close(out) != 0) ok = false;
   if (!ok) unlink(dst);
