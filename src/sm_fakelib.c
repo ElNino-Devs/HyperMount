@@ -2151,9 +2151,13 @@ static bool mount_fakelib_for_game_locked(pid_t pid, const char *title_id,
       errno = saved_errno;
       return false;
     }
+    // Installed (non-managed) PKGs receive the external backport files in
+    // their sandbox app0 through NSFS. Reading sandbox_app0/fakelib therefore
+    // merges the game's own fakelib with the backport overrides. Managed
+    // folder/image titles still use the external backport directory directly.
     prepare_title_cache(title_id,
                         managed_title ? managed_game_path : sandbox_app0_path,
-                        true, managed_title);
+                        managed_title, managed_title);
     pthread_mutex_unlock(&g_fakelib_cache_mutex);
   }
 
@@ -2164,8 +2168,8 @@ static bool mount_fakelib_for_game_locked(pid_t pid, const char *title_id,
   bool backport_source = false;
   fakelib_source_kind_t source_kind =
       fakelib_enabled ? resolve_game_fakelib_source_for_path(
-                            title_id, game_path, true, game_source_path,
-                            &backport_source)
+                            title_id, game_path, managed_title,
+                            game_source_path, &backport_source)
                       : FAKELIB_SOURCE_NONE;
   bool has_game = source_kind != FAKELIB_SOURCE_NONE;
   bool allows_composition = source_kind != FAKELIB_SOURCE_FAKELIB2;
