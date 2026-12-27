@@ -1380,7 +1380,7 @@ static bool copy_emulator_files_to_cache(const char *emulators_path,
 }
 
 static bool ensure_fakelib_cache_root(void) {
-  if (mkdir("/data/shadowmount", 0777) != 0 && errno != EEXIST)
+  if (mkdir("/data/hypermount", 0777) != 0 && errno != EEXIST)
     return false;
   if (mkdir(FAKELIB_CACHE_PATH, 0777) != 0 && errno != EEXIST)
     return false;

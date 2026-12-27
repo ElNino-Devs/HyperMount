@@ -1880,7 +1880,7 @@ bool sm_config_write_web_settings(bool debug_enabled, bool quiet_mode,
     char *value = NULL;
     char *trimmed = trim_ascii(parsed);
     bool skip = strcmp(trimmed,
-                       "# Managed by the ShadowMount web interface.") == 0;
+                       "# Managed by the HyperMount web interface.") == 0;
     if (!skip)
       skip = parse_ini_line(parsed, &key, &value) &&
              web_managed_config_key(key);
@@ -1910,7 +1910,7 @@ bool sm_config_write_web_settings(bool debug_enabled, bool quiet_mode,
     saved_errno = config_io_error();
   if (saved_errno == 0 &&
       fprintf(out,
-              "\n# Managed by the ShadowMount web interface.\n"
+              "\n# Managed by the HyperMount web interface.\n"
               "debug=%u\nquiet_mode=%u\nupdate_emulators=%u\n"
               "auto_update_ampr=%u\nfakelib_default_mode=%s\n"
               "auto_remove_missing_games=%u\n"

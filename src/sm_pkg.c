@@ -1,4 +1,4 @@
-// PKG parsing adapted from 0xMH/ShadowMountPlus PR #157 (GPL-3.0).
+// PKG parsing adapted from 0xMH/HyperMount PR #157 (GPL-3.0).
 #include <errno.h>
 #include <limits.h>
 #include <ctype.h>

@@ -2776,7 +2776,7 @@ For `send`, it parses `payload` as JSON.
 
 ## Practical Guidance for Local Payloads
 
-For locally generated notifications in a payload like ShadowMount, the safest
+For locally generated notifications in a payload like HyperMount, the safest
 subset inferred from the bundle is:
 
 - use `rawData`
@@ -2809,7 +2809,7 @@ subset inferred from the bundle is:
       "icon": {
         "type": "Url",
         "parameters": {
-          "url": "/user/data/shadowmount/smp_icon.png"
+          "url": "/user/data/hypermount/smp_icon.png"
         }
       },
       "message": {

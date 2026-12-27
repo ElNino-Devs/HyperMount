@@ -1,6 +1,6 @@
 /* SMB filesystem adapter derived from owendswang/ps5-web-file-manager
  * (src/vfs.c), GPL-3.0-or-later. See licenses/SMB-NOTICES.txt.
- * ShadowMountPlus integration and named-connection support. */
+ * HyperMount integration and named-connection support. */
 #include "sm_platform.h"
 #define SM_VFS_IMPLEMENTATION
 #include "sm_runtime.h"

@@ -1,4 +1,6 @@
-# ShadowMountPlus (PS5)
+# HyperMount (PS5)
+
+**HyperMount** is a community fork of ShadowMountPlus (by Drakmor and contributors, GPL-3.0) focused on automatic DLC support and the 14.xx firmware line.
 
 **Repository:** https://github.com/drakmor/shadowMountPlus
 
@@ -8,7 +10,7 @@
 **Warning! Mounting images can cause shutdown problems and data corruption on internal drives! This depends on many factors, but is more common with older firmware versions. Please take this into account when testing.**
 
 
-**ShadowMountPlus** is a fully automated, background "Auto-Mounter" payload for Jailbroken PlayStation 5 consoles. It streamlines the game mounting process by eliminating the need for manual configuration or external tools (such as DumpRunner or Itemzflow). ShadowMountPlus automatically detects, mounts, and installs game dumps from both **internal and external storage**.
+**HyperMount** is a fully automated, background "Auto-Mounter" payload for Jailbroken PlayStation 5 consoles. It streamlines the game mounting process by eliminating the need for manual configuration or external tools (such as DumpRunner or Itemzflow). HyperMount automatically detects, mounts, and installs game dumps from both **internal and external storage**.
 
 
 **Compatibility:** Supports Jailbroken PS5 firmwares running **[Kstuff-lite v1.07+](https://github.com/EchoStretch/kstuff-lite)**, including firmware 2.00.
@@ -49,8 +51,8 @@ Notes:
   title and its backing chain protected, and pace directory traversal while a
   game is active. Pending launch/exit transitions and unknown runtime ownership
   still defer work.
-- Backend, read-only mode, and sector size can be configured via `/data/shadowmount/config.ini`.
-- Debug logging is enabled by default (`debug=1`) and writes to console plus `/data/shadowmount/debug.log` (set `debug=0` to disable).
+- Backend, read-only mode, and sector size can be configured via `/data/hypermount/config.ini`.
+- Debug logging is enabled by default (`debug=1`) and writes to console plus `/data/hypermount/debug.log` (set `debug=0` to disable).
 - **UFS (`.ffpkg`) is the recommended image format for normal use.**
 - **Use exFAT (`.exfat`) only for titles that need external-drive-style compatibility.**
 - **When building exFAT images manually, keep the cluster size at `64 KB`; smaller clusters can reduce performance.**
@@ -117,7 +119,7 @@ Browser streaming negotiates up to four outstanding 1 MiB uploads within its
 existing 32 MiB cache. HTTP sends each ready segment immediately, including
 unaligned ranges. Older pages and servers retain the two-upload window.
 
-Up to 16 connections are saved in `/data/shadowmount/smb.json`, including
+Up to 16 connections are saved in `/data/hypermount/smb.json`, including
 credentials, with owner-only file permissions. API responses never include
 passwords. Leaving the password empty when editing preserves it; use **Clear
 saved password** to remove it. Connection changes are refused while a storage
@@ -136,16 +138,16 @@ locale handles and sharing mutable locale state between API workers.
 
 ## Recommended FS choice
 
-- Prefer **UFS (`.ffpkg`)** in most cases: this is the recommended default image format for ShadowMountPlus.
+- Prefer **UFS (`.ffpkg`)** in most cases: this is the recommended default image format for HyperMount.
 - Use **exFAT (`.exfat`)** only for games that do not work correctly unless they are handled like external-drive content.
 - If you create an **exFAT (`.exfat`)** image manually, use a **`64 KB` cluster size**. Smaller clusters can cause a noticeable performance loss.
 
-## Runtime config (`/data/shadowmount/config.ini`)
+## Runtime config (`/data/hypermount/config.ini`)
 
-This file is optional. If it does not exist, ShadowMountPlus creates it from the bundled `config.ini.example` template on startup and uses built-in defaults until you uncomment overrides.
+This file is optional. If it does not exist, HyperMount creates it from the bundled `config.ini.example` template on startup and uses built-in defaults until you uncomment overrides.
 
 Supported keys (all optional):
-- `debug=1|0` (`1` enables `log_debug` output to console + `/data/shadowmount/debug.log`; default is `1`)
+- `debug=1|0` (`1` enables `log_debug` output to console + `/data/hypermount/debug.log`; default is `1`)
 - `quiet_mode=1|0` (`1` suppresses plain informational popups but keeps rich toasts; default is `0`)
 - `language=auto|<locale>` (notification language; `auto` uses the console system language, e.g. `en-US`, `ru-RU`; default: `auto`)
 - `api_bind_address=<IPv4>` (HTTP/JSON API bind address; default: `0.0.0.0` for network access; use `127.0.0.1` for PS5-only access)
@@ -172,15 +174,15 @@ Supported keys (all optional):
 - `fakelib_mode=<TITLE_ID>:default|full|emulators|disabled` (per-game mode, repeatable; `default` restores inheritance; shared limit of 128 explicit title rules)
 - `fakelib_exclude=<TITLE_ID>` (legacy alias for `disabled`; repeatable, up to 128 titles; disables all fakelib overlays for matching PS4, PS5, or homebrew IDs; default: no exclusions)
 - `update_emulators=1|0` (`1` updates matching emulator files for folder/image games; installed PKGs and `fakelib2` are excluded; default: `1`)
-- `emulators_path=<absolute_path>` (folder containing emulator update files; default: `/data/shadowmount/emus`)
+- `emulators_path=<absolute_path>` (folder containing emulator update files; default: `/data/hypermount/emus`)
 - `auto_update_ampr=1|0` (check for a new `libSceAmpr.sprx` 30 seconds after startup and every four hours; default: `0`)
 - `ampr_update_url=<http_or_https_url>` (AMPR emulator download URL; default: `https://github.com/drakmor/ampr_emu/releases/latest/download/libSceAmpr.sprx`)
 - `global_fakelib=1|0` (`1` enables the global fakelib overlay when the folder exists; `fakelib2` remains exclusive; default: `1`)
-- `global_fakelib_path=<absolute_path>` (global fakelib folder; default: `/data/shadowmount/fakelib`)
+- `global_fakelib_path=<absolute_path>` (global fakelib folder; default: `/data/hypermount/fakelib`)
 - `global_fakelib_priority=game|global` (overlay priority when both global and game fakelib exist; default: `game`)
 - `global_fakelib_exclude=<TITLE_ID>` (repeatable; disables the global fakelib overlay for matching titles)
 - `fan_target_temperature=system|<50..91>` (automatic fan-controller target in degrees Celsius, applied when a game starts; `system` leaves fan control to the console and is the default)
-- `/data/shadowmount/autotune.ini` can override `image_sector` rules from `config.ini` using `image_sector=<image_filename>:<sector_size>`.
+- `/data/hypermount/autotune.ini` can override `image_sector` rules from `config.ini` using `image_sector=<image_filename>:<sector_size>`.
 - `scanpath=<absolute_path>` (can be repeated on multiple lines; default: built-in scan path list below)
 - `lvd_exfat_sector_size=<value>` (default: `512`)
 - `lvd_ufs_sector_size=<value>` (default: `4096`)
@@ -249,9 +251,9 @@ Persistent image mount behavior:
 
 Per-image sector override behavior:
 - Match is done by image file name (without path).
-- `image_sector` in `/data/shadowmount/autotune.ini` has the highest priority for matching image files.
+- `image_sector` in `/data/hypermount/autotune.ini` has the highest priority for matching image files.
 - If no per-image rule matches, the backend-specific global sector size defaults are used.
-- When image validation fails because the mounted file-system cluster size is smaller than the selected device sector size, ShadowMountPlus writes `image_sector=<image_filename>:<cluster_size>` into `/data/shadowmount/autotune.ini` and asks you to try mounting again.
+- When image validation fails because the mounted file-system cluster size is smaller than the selected device sector size, HyperMount writes `image_sector=<image_filename>:<cluster_size>` into `/data/hypermount/autotune.ini` and asks you to try mounting again.
 - For the exFAT LVD/BFS fast path, leave the logical sector at its default `512`. The required `65536` values are the exFAT allocation unit and the internal LVD `secondary_unit`; do not set `image_sector=...:65536` to request this mode.
 
 Scan path behavior:
@@ -259,7 +261,7 @@ Scan path behavior:
 - `/mnt/shadowmnt/pfsc` and `/mnt/shadowmnt` are always added automatically, even with custom paths.
 - With `scan_depth=1` (default), only first-level subfolders are checked.
 - With `scan_depth=2`, one additional nested level is checked.
-- If `recursive_scan=1` is set, ShadowMount+ forces `scan_depth=2`.
+- If `recursive_scan=1` is set, HyperMount forces `scan_depth=2`.
 - Full scan loop runs every `scan_interval_seconds` (default: `15`).
 - Sources newer than `stability_wait_seconds` are deferred until stable (default: `10`).
 - With `auto_remove_missing_games=1`, a game is removed from the system library only after its source remains unavailable for `auto_remove_missing_delay_seconds`. If the source becomes available again before removal, the pending removal is cancelled.
@@ -275,10 +277,10 @@ Backport overlay behavior:
 - For an installed PKG, a matching external `backports/<TITLE_ID>` directory is added to the ready package `app0` through NSFS immediately before process spawn. Files use plain redirects and missing directory subtrees use directory overlays. Up to 256 redirect entries are supported per package sandbox. Redirect state follows the NSFS mount identity, so redirects are rebuilt when ShellCore recreates a sandbox under the same path. Missing backports and non-NSFS sandboxes are harmless skips. The package's own or external-backport `fakelib2`/`fakelib` remains available for the later `common/lib` pre-spawn overlay.
 - If multiple scan paths provide the same title backport, the game's own scan path wins; otherwise scan path order is used, followed by the internal fallback.
 - Within each scan path, the exact `<TITLE_ID>` directory wins. Otherwise, the first directory name beginning with the full title ID in byte order is selected. Files and nested directories are not candidates.
-- ShadowMount+ checks the selected backport for `fakelib2` and then `fakelib`; if neither exists, it checks the original game source in the same order. The selected directory is mounted into the running game's sandbox `common/lib`. A selected `fakelib2` remains exclusive: neither emulator updates nor the global fakelib can replace or supplement it. Per-game filtering and removal of `libkernel.sprx` still apply, using a cache when needed.
+- HyperMount checks the selected backport for `fakelib2` and then `fakelib`; if neither exists, it checks the original game source in the same order. The selected directory is mounted into the running game's sandbox `common/lib`. A selected `fakelib2` remains exclusive: neither emulator updates nor the global fakelib can replace or supplement it. Per-game filtering and removal of `libkernel.sprx` still apply, using a cache when needed.
 - For folder/image games, `update_emulators=1` makes matching files from `emulators_path` replace files in the selected game fakelib, except when `fakelib2` is selected. Installed PKGs never compose `emulators_path` into their fakelib. The cache is refreshed when its sources change and expires after seven days without a game launch.
-- Before preparing and mounting fakelib for an installed PPR PKG, ShadowMount+ deletes `libSceAmpr.sprx` and `libScePlayGo.sprx` from the selected `/data/homebrew/backports/<TITLE_ID><suffix>/fakelib` (the suffix may be empty). Missing files are harmless skips; a deletion failure stops the fakelib mount.
-- With `auto_update_ampr=1`, ShadowMount+ checks for AMPR updates 30 seconds after startup and every four hours. It downloads a missing or newer emulator and displays a notification after a successful update.
+- Before preparing and mounting fakelib for an installed PPR PKG, HyperMount deletes `libSceAmpr.sprx` and `libScePlayGo.sprx` from the selected `/data/homebrew/backports/<TITLE_ID><suffix>/fakelib` (the suffix may be empty). Missing files are harmless skips; a deletion failure stops the fakelib mount.
+- With `auto_update_ampr=1`, HyperMount checks for AMPR updates 30 seconds after startup and every four hours. It downloads a missing or newer emulator and displays a notification after a successful update.
 - When the mounted fakelib contains only the supported emulator libraries, the notification says `Emulators applied`. Otherwise the backport notification adds `Emulators updated` when emulator files were replaced.
 - If both global and per-game fakelib exist, they are combined in the game cache according to `global_fakelib_priority`, unless the selected backport contains `fakelib2`. Without a per-game fakelib, the global folder is used on its own, with a filtered cache when required.
 - Use repeatable `global_fakelib_exclude=<TITLE_ID>` entries to skip the global fakelib for specific games without disabling per-game fakelib.
@@ -323,7 +325,7 @@ Image layout requirement (`.ffpkg`, `.exfat`, `.ffpfs`):
 
 PFSC container layout requirement (`.ffpfsc`):
 - Do not place game files directly in the container root.
-- Place supported nested image files inside the container; ShadowMountPlus mounts those nested images and scans them for the game.
+- Place supported nested image files inside the container; HyperMount mounts those nested images and scans them for the game.
 - A nested `pfs_image.dat` file inside a PFSC container is treated as a PFS image.
 - `.ffpfsc` and its nested `.ffpfs`/`pfs_image.dat` images use the version 1.6 LVD mapping unit, equal to the logical sector size (4096 bytes by default). The outer selector remains `img_type=0x02`, and the inner selector remains `img_type=0x82`. A standalone `.ffpfs` source uses the optimized profile only under `/data/...` or `/user/...`; other standalone sources use the version 1.6 parameters. Signature verification remains disabled for unsigned images; set `nested_pfs_index_cache=1` to request the PFSC compressed-offset cache before attaching nested images.
 
@@ -424,14 +426,14 @@ Default scan locations:
 - `/mnt/shadowmnt/pfsc` (mounted PFSC container scan)
 - `/mnt/shadowmnt` (mounted image content scan)
 
-You can override scan roots with `scanpath=...` entries in `/data/shadowmount/config.ini`.
+You can override scan roots with `scanpath=...` entries in `/data/hypermount/config.ini`.
 
 ## Manual install list
 
-For games that should not live under the normal scan paths, ShadowMountPlus also
+For games that should not live under the normal scan paths, HyperMount also
 checks:
 
-`/data/shadowmount/manual.lst`
+`/data/hypermount/manual.lst`
 
 Add one source per line:
 - Path to a game folder containing `eboot.bin` or `eboot2.bin` and `sce_sys/param.json` or `sce_sys/param.sfo`.
@@ -445,16 +447,16 @@ Example:
 # /mnt/usb0/disabled/PPSA00000
 ```
 
-`manual.lst` is watched for changes. When you add a new line, ShadowMountPlus
+`manual.lst` is watched for changes. When you add a new line, HyperMount
 rescans shortly after the write, mounts images when needed, and installs the
 game through the same pipeline as normal scan path discoveries.
 
 Manual install state is tracked in:
 
-`/data/shadowmount/manual.status`
+`/data/hypermount/manual.status`
 
-This status file is managed by ShadowMountPlus. If a manually installed game is
-later removed by the user and disappears from `app.db`, ShadowMountPlus marks it
+This status file is managed by HyperMount. If a manually installed game is
+later removed by the user and disappears from `app.db`, HyperMount marks it
 as deleted in `manual.status` and removes the matching source line from
 `manual.lst` so it is not installed again automatically. If you later add the
 same source path back to `manual.lst`, it will be processed again and the status
@@ -483,7 +485,7 @@ Recommended only for titles that need external-drive-style compatibility. For ge
 
 ### LVD type-5 / BFS fast-path requirements
 
-For direct source paths under `/data/...` or `/user/...`, ShadowMount attaches
+For direct source paths under `/data/...` or `/user/...`, HyperMount attaches
 `.exfat` through LVD as `img_type=5 (Sv)`, with a 512-byte logical sector and a
 64 KiB `secondary_unit`. This lets the LVD worker collect
 up to 31 queued, 64-KiB-aligned requests of exactly 64 KiB and
@@ -513,7 +515,7 @@ All of the following are required for the kernel to consider that fast path:
 
 The 64 KiB cluster improves eligibility but cannot force every access through
 the batch path: exFAT metadata and small or unaligned application I/O still use
-the normal vnode path. In the ShadowMount debug log, an eligible profile request is
+the normal vnode path. In the HyperMount debug log, an eligible profile request is
 shown by `img=5 sec=512 sec2=65536`; the kernel still makes the final BFS and
 platform checks internally.
 
@@ -589,15 +591,15 @@ Windows:
 ### Method 1: Manual Payload Injection (Port 9021)
 Use a payload sender (such as NetCat GUI or a web-based loader) to send the files to **Port 9021**.
 
-1.  Send `shadowmountplus.elf`.
-2.  Wait for the notification: *"ShadowMount+"*.
+1.  Send `hypermount.elf`.
+2.  Wait for the notification: *"HyperMount"*.
 
 ### Method 2: PLK Autoloader (Recommended)
-Add ShadowMountPlus to your `autoload.txt` for **plk-autoloader** to ensure it starts automatically on every boot.
+Add HyperMount to your `autoload.txt` for **plk-autoloader** to ensure it starts automatically on every boot.
 
 **Sample Configuration:**
 ```ini
-shadowmountplus.elf
+hypermount.elf
 !3000
 kstuff.elf
 ```
@@ -607,8 +609,8 @@ kstuff.elf
 ## Troubleshooting
 
 If a game is not mounted:
-- Debug log is enabled by default; if disabled, set `debug=1` in `/data/shadowmount/config.ini`.
-- Check `/data/shadowmount/debug.log` and system notifications from ShadowMount+.
+- Debug log is enabled by default; if disabled, set `debug=1` in `/data/hypermount/config.ini`.
+- Check `/data/hypermount/debug.log` and system notifications from HyperMount.
 - Verify scan roots:
   - if `scanpath=...` is set, only these paths are scanned;
   - `/mnt/shadowmnt/pfsc` and `/mnt/shadowmnt` are always scanned.
@@ -635,10 +637,10 @@ If a game is mounted but does not start:
 * **Large Games:** For massive games (100GB+), allow a few extra seconds for the system to verify file integrity before the "Installed" notification appears.
 
 ## Credits
-* **Drakmor** - Evolution of ShadowMount to ShadowMountPlus
+* **Drakmor** - Evolution of HyperMount to HyperMount
 
 * **Special Thanks:**
-    * VoidWhisper for ShadowMount
+    * VoidWhisper for HyperMount
     * BestPig for BackPort
     * EchoStretch for kstuff-toggle and etc
     * Gezine
@@ -647,3 +649,7 @@ If a game is mounted but does not start:
     * RenanGBarreto for his excellent https://github.com/PSBrew/MkPFS
     * john-tornblom for SDK
     * PS5 R&D Community
+## Credits / License
+
+HyperMount is based on [ShadowMountPlus](https://github.com/drakmor/ShadowMountPlus) by Drakmor and contributors, licensed under GPL-3.0. See `LICENSE` for the full license text; upstream copyright and attribution are retained. The embedded DLC emulator modules are from [dlc_emu](https://github.com/drakmor/dlc_emu) (GPL-3.0).
+

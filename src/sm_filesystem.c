@@ -1001,7 +1001,7 @@ static bool cleanup_duplicate_title_mounts_entry(const char *title_id,
   }
   if (!title_stack_top_is_managed(&state)) {
     log_debug("  [LINK] duplicate managed mount layers kept for %s: top layer "
-              "is not managed by ShadowMount",
+              "is not managed by HyperMount",
               state.system_ex_path);
     return true;
   }

@@ -1,5 +1,5 @@
-# ShadowMount runtime config example
-# Place as: /data/shadowmount/config.ini
+# HyperMount runtime config example
+# Place as: /data/hypermount/config.ini
 #
 # This file is a template.
 # Nothing below is active until you remove the leading '#'.
@@ -10,7 +10,7 @@
 # 3. Lines that start with '##' are examples/templates only. Edit them before use.
 
 # Debug logging:
-# 1/true/yes/on  -> enable log_debug output to console and /data/shadowmount/debug.log
+# 1/true/yes/on  -> enable log_debug output to console and /data/hypermount/debug.log
 # 0/false/no/off -> disable log_debug output
 # Default: 1
 # debug=1
@@ -156,8 +156,8 @@
 # update_emulators=1
 #
 # Folder containing emulator update files (absolute path):
-# emulators_path=/data/shadowmount/emus
-# Cache: /data/shadowmount/cache/<TITLE_ID>/fakelib
+# emulators_path=/data/hypermount/emus
+# Cache: /data/hypermount/cache/<TITLE_ID>/fakelib
 # Unused caches expire seven days after the most recent game launch.
 
 # Automatic libSceAmpr emulator download:
@@ -181,7 +181,7 @@
 # global_fakelib=1
 #
 # Default global fakelib folder:
-# global_fakelib_path=/data/shadowmount/fakelib
+# global_fakelib_path=/data/hypermount/fakelib
 #
 # Priority when both global and per-game fakelib exist in the combined cache:
 # game   -> game-specific files win

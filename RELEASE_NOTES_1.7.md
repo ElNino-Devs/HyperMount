@@ -1,6 +1,6 @@
-# ShadowMountPlus 1.7
+# HyperMount 1.7
 
-Version `1.7` is a major ShadowMountPlus update compared with `1.6`.
+Version `1.7` is a major HyperMount update compared with `1.6`.
 It focuses on the game lifecycle, performance with large libraries, safe
 release of mount resources, and new management features.
 
@@ -40,7 +40,7 @@ release of mount resources, and new management features.
 
 - The built-in library interface offers search, filters, game cards, source
   management, scanning, settings, and log viewing.
-- A ShadowMount+ launcher is installed in the PS5 menu and opens the local
+- A HyperMount launcher is installed in the PS5 menu and opens the local
   web interface.
 - HTTP/JSON API v1 provides access to images, games, and storage devices, as
   well as game mounting, source management, settings, and scanning.
@@ -127,7 +127,7 @@ auto_remove_missing_delay_seconds=300
 
 # fakelib and emulators
 update_emulators=1
-emulators_path=/data/shadowmount/emus
+emulators_path=/data/hypermount/emus
 auto_update_ampr=0
 
 # Cooling
@@ -138,7 +138,7 @@ See `config.ini.example` for the full list of options and valid values.
 
 ## Upgrading from 1.6beta16
 
-- An existing `/data/shadowmount/config.ini` remains compatible and does not
+- An existing `/data/hypermount/config.ini` remains compatible and does not
   have to be recreated.
 - New options are not added to an existing configuration file automatically.
   If needed, copy the relevant lines from the new `config.ini.example`.
@@ -159,5 +159,5 @@ See `config.ini.example` for the full list of options and valid values.
 - Supports jailbroken PS5 systems with **Kstuff-lite v1.07 or newer**.
 - UFS (`.ffpkg`) is the recommended format for normal use.
 - PFS (`.ffpfs`/`.ffpfsc`) remains experimental.
-- Running ShadowMountPlus alongside the separate BackPork payload is still
+- Running HyperMount alongside the separate BackPork payload is still
   unsupported because their fakelib mounts conflict.

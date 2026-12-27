@@ -17,7 +17,7 @@
  * LVD geometry
  * ------------
  * sector_size is the logical sector exported by /dev/lvdN. It controls BIO
- * alignment and is not a filesystem allocation block. ShadowMount defaults to
+ * alignment and is not a filesystem allocation block. HyperMount defaults to
  * 512 bytes for exFAT and 4096 bytes for UFS/PFS.
  *
  * secondary_unit is the LVD mapping/split granularity. The optimized profile
@@ -28,7 +28,7 @@
  * LVD attach ABI and image types
  * ------------------------------
  * The kernel exposes base attach V0, extended attach V1/Attach2 and detach.
- * ShadowMount builds one complete V0 layer and marks it NO_BITMAP. source_type
+ * HyperMount builds one complete V0 layer and marks it NO_BITMAP. source_type
  * 1 is a regular file; source_type 2 is a device/special source.
  *
  * Accepted image types and kernel names:
@@ -37,7 +37,7 @@
  *
  * Types 0/5/6/7/12 use lvdstart_vnode_direct. Types 1-4/8-11 use
  * lvdstart_vnode and resolve each secondary unit through layered bitmap and
- * optional OTBL metadata. Optimized ShadowMount profiles are:
+ * optional OTBL metadata. Optimized HyperMount profiles are:
  *
  *   .exfat                         type 5  Sv,  direct + BFS sdimg batching
  *   .ffpkg (UFS)                  type 5  Sv,  direct + BFS sdimg batching
@@ -52,7 +52,7 @@
  * and its nested .ffpfs/pfs_image.dat images use the version 1.6 sector-size
  * mapping unit regardless of the container's source path.
  *
- * ShadowMount deliberately uses type 5 with single/save attach flags for UFS
+ * HyperMount deliberately uses type 5 with single/save attach flags for UFS
  * images so a standalone .ffpkg on BFS can use sdimg batching. Type 7 with
  * Download Data instead favors HDD request isolation. UFS nmount has
  * no separate download-data flag: 0x10000000 is the generic MNT_NOATIME bit,
@@ -80,7 +80,7 @@
  *
  * Raw flags and validator
  * -----------------------
- * Download-data flags exist only in the LVD attach ABI. ShadowMount calls
+ * Download-data flags exist only in the LVD attach ABI. HyperMount calls
  * /dev/lvdctl directly and normalizes wrapper-style presets:
  * raw 0x8/0x9 -> single/save-data family 0x14/0x1c;
  * raw 0xc/0xd -> download-data family 0x16/0x1e.
@@ -196,7 +196,7 @@
  *     image stack must remain mounted until the matching EndAppMount hook, and
  *     no explicit metadata-cache clear should run while its PFS vnode is live.
  *
- * For unsigned ShadowMount PFS profiles sigverify=0, so request only compressed
+ * For unsigned HyperMount PFS profiles sigverify=0, so request only compressed
  * offsets (cache_full_icv=0). Signing does not make ordinary reads faster: it
  * enables integrity verification and can add work; a cached full ICV table
  * only reduces metadata lookup cost when verification is actually enabled.
@@ -286,7 +286,7 @@ _Static_assert(LVD_SECONDARY_UNIT_IMAGE_IO % LVD_SECTOR_SIZE_PFS == 0,
 #define LVD_ENTRY_FLAG_NO_BITMAP 0x1
 #define LVD_NODE_WAIT_US 100000
 #define LVD_NODE_WAIT_RETRIES 100
-// PFS nmount values used by ShadowMount. Other firmware flows also expose
+// PFS nmount values used by HyperMount. Other firmware flows also expose
 // transaction_pfs/ppr_pfs, SD/GD key modes and system budget IDs.
 #define DEVPFS_BUDGET_GAME "game"
 #define DEVPFS_BUDGET_SYSTEM "system"

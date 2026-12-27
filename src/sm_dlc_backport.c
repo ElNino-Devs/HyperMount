@@ -25,7 +25,7 @@
 #include "sm_runtime.h"
 #include "sm_scan.h"
 
-#define DLC_CACHE_ROOT "/data/shadowmount/dlc"
+#define DLC_CACHE_ROOT "/data/hypermount/dlc"
 #define DLC_MAX_ENTRIES 256
 #define DLC_MAX_TITLE_ID 16
 #define DLC_MAX_DIR_NAME 32

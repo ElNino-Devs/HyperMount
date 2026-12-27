@@ -320,7 +320,7 @@ static bool send_json_text(struct MHD_Connection *connection, int http_status,
   if (sceKernelConvertUtcToLocaltime(now, &local, NULL, NULL) == 0) {
     // Shifted Unix seconds encode the console's wall clock, including DST.
     snprintf(local_time, sizeof(local_time), "%lld", (long long)local);
-    (void)MHD_add_response_header(response, "X-ShadowMount-Local-Time",
+    (void)MHD_add_response_header(response, "X-HyperMount-Local-Time",
                                   local_time);
   }
   bool ready = (keep_alive ? MHD_add_response_header(response,
@@ -696,7 +696,7 @@ static void handle_version(struct MHD_Connection *fd) {
     return;
   }
   if (!add_json_int(response, "api_version", SM_API_VERSION) ||
-      !add_json_string(response, "shadowmount_version", SHADOWMOUNT_VERSION) ||
+      !add_json_string(response, "hypermount_version", SHADOWMOUNT_VERSION) ||
       !append_json_string(capabilities, "web_ui") ||
       !append_json_string(capabilities, "storage_space") ||
       !append_json_string(capabilities, "storage_eject") ||
@@ -3908,7 +3908,7 @@ static bool usb_shadowmount_title_mount(const struct statfs *mount) {
       strncmp(target, prefix, prefix_size) ||
       !is_supported_game_title_id(target + prefix_size))
     return false;
-  // Protect layers owned by ShadowMount using its persisted title registry.
+  // Protect layers owned by HyperMount using its persisted title registry.
   // AutoMounter/LncService own the application and child sandbox registries;
   // their USB mappings must reach the native eject request without guessing
   // ownership from NPXS/CUSA/PPSA names or sandbox directory layouts.

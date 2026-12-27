@@ -42,7 +42,7 @@
 #define SHADOWMOUNT_BUILD_TIME __DATE__ " " __TIME__
 #endif
 
-#define PAYLOAD_NAME "shadowmountplus.elf"
+#define PAYLOAD_NAME "hypermount.elf"
 #define BACKPORK_PROCESS_NAME "backpork.elf"
 #define BACKPORK_PROCESS_NAME_ALT "ps5-backpork.elf"
 #define RESTART_WAIT_POLL_US 200000u
@@ -555,6 +555,47 @@ static void stop_conflicting_backpork(void) {
   }
 }
 
+static bool copy_legacy_file(const char *src, const char *dst) {
+  int in = open(src, O_RDONLY);
+  if (in < 0) return false;
+  int out = open(dst, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+  if (out < 0) { close(in); return false; }
+  char buf[16384];
+  bool ok = true;
+  for (;;) {
+    ssize_t n = read(in, buf, sizeof(buf));
+    if (n < 0) { if (errno == EINTR) continue; ok = false; break; }
+    if (n == 0) break;
+    ssize_t off = 0;
+    while (off < n) {
+      ssize_t w = write(out, buf + off, (size_t)(n - off));
+      if (w < 0) { if (errno == EINTR) continue; ok = false; break; }
+      off += w;
+    }
+    if (!ok) break;
+  }
+  close(in);
+  if (close(out) != 0) ok = false;
+  if (!ok) unlink(dst);
+  return ok;
+}
+
+static void migrate_legacy_hypermount_data(void) {
+  if (mkdir("/data/hypermount", 0777) != 0 && errno != EEXIST)
+    return;
+  static const char *const names[] = {"config.ini", "manual.lst", "autotune.ini"};
+  for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
+    char src[MAX_PATH], dst[MAX_PATH];
+    int ns = snprintf(src, sizeof(src), "/data/shadowmount/%s", names[i]);
+    int nd = snprintf(dst, sizeof(dst), "/data/hypermount/%s", names[i]);
+    if (ns <= 0 || (size_t)ns >= sizeof(src) || nd <= 0 ||
+        (size_t)nd >= sizeof(dst))
+      continue;
+    if (access(dst, F_OK) != 0 && access(src, R_OK) == 0)
+      (void)copy_legacy_file(src, dst);
+  }
+}
+
 int main(void) {
   bool restarted_previous_instance = false;
   pid_t existing_pid = 0;
@@ -601,13 +642,14 @@ int main(void) {
 
   (void)unlink(LOG_FILE_PREV);
   (void)rename(LOG_FILE, LOG_FILE_PREV);
+  migrate_legacy_hypermount_data();
   if (!sm_scanner_init())
     log_debug("  [SCAN] scanner service init incomplete; steady-state scanner will stop if initialization cannot be completed");
 
   char firmware_version[32];
   get_firmware_version_string(firmware_version);
   log_debug(
-      "ShadowMount+ v%s exFAT/UFS/PFS/LVD/MD. "
+      "HyperMount v%s exFAT/UFS/PFS/LVD/MD. "
       "FW: %s. "
       "Build: %s. "
       "Thx to VoidWhisper/Gezine/Earthonion/EchoStretch/Drakmor",

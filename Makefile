@@ -38,7 +38,7 @@ HEADERS := $(wildcard include/*.h)
 L10N_CATALOGS := $(wildcard include/lang/*.inc)
 
 # Targets
-all: shadowmountplus.elf
+all: hypermount.elf
 
 .PHONY: json-c
 json-c: $(JSON_C_LIB)
@@ -54,7 +54,7 @@ usb-info.elf: tools/usb_info.c
 	$(PS5_PAYLOAD_SDK)/bin/prospero-strip --strip-all $@
 
 # Build Daemon
-shadowmountplus.elf: $(OBJS) $(KERNEL_SYS_STUB_SO) $(JSON_C_LIB)
+hypermount.elf: $(OBJS) $(KERNEL_SYS_STUB_SO) $(JSON_C_LIB)
 	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $(OBJS) $(KERNEL_SYS_STUB_SO) $(LIBS)
 	$(PS5_PAYLOAD_SDK)/bin/prospero-strip --strip-all $@
 
@@ -93,4 +93,4 @@ src/%.o: src/%.S
 	$(CC) $(CFLAGS) -c -o $@ $<
 
 clean:
-	rm -f shadowmountplus.elf usb-info.elf api-test.elf kill.elf src/*.o $(KERNEL_SYS_STUB_SO) $(ASSET_SRCS)
+	rm -f hypermount.elf usb-info.elf api-test.elf kill.elf src/*.o $(KERNEL_SYS_STUB_SO) $(ASSET_SRCS)
