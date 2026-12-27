@@ -227,9 +227,13 @@ static bool valid_content_id(const char *cid) {
   return true;
 }
 
-static bool ensure_title_cache_root(const char *title_id, char out[MAX_PATH]) {
+static bool title_cache_root_path(const char *title_id, char out[MAX_PATH]) {
   int n = snprintf(out, MAX_PATH, "%s/%s", DLC_CACHE_ROOT, title_id);
-  if (n <= 0 || n >= MAX_PATH) return false;
+  return n > 0 && n < MAX_PATH;
+}
+
+static bool ensure_title_cache_root(const char *title_id, char out[MAX_PATH]) {
+  if (!title_cache_root_path(title_id, out)) return false;
   return mkdir_p(out) == 0;
 }
 
@@ -360,20 +364,25 @@ static bool write_module_assets(const char *backport_root) {
 
 static bool write_dlc_ini(const char *backport_root, const dlc_entry_t *entries,
                           size_t count) {
-  char text[DLC_MAX_SIZE];
+  char *text = malloc(DLC_MAX_SIZE);
+  if (!text) return false;
   size_t used = 0;
+  bool ok = false;
   for (size_t i = 0; i < count; ++i) {
-    int n = snprintf(text + used, sizeof(text) - used,
+    int n = snprintf(text + used, DLC_MAX_SIZE - used,
                      "[PSAC]\ncontent_id=%s\ndownload_status=INSTALLED\n"
                      "mount_point=/app0/addcont%zu\n\n",
                      entries[i].content_id, i);
-    if (n <= 0 || (size_t)n >= sizeof(text) - used) return false;
+    if (n <= 0 || (size_t)n >= DLC_MAX_SIZE - used) goto out;
     used += (size_t)n;
   }
   char path[MAX_PATH];
   int n = snprintf(path, sizeof(path), "%s/dlc_emu.ini", backport_root);
-  if (n <= 0 || (size_t)n >= sizeof(path)) return false;
-  return write_file_atomic(path, text, used);
+  if (n > 0 && (size_t)n < sizeof(path))
+    ok = write_file_atomic(path, text, used);
+out:
+  free(text);
+  return ok;
 }
 
 static bool prepare_cache_entry(const char *cache_root, dlc_entry_t *e,
@@ -450,29 +459,26 @@ bool sm_dlc_backport_prepare_title(const char *title_id) {
     return false;
 
   dlc_entry_t *entries = calloc(DLC_MAX_ENTRIES, sizeof(dlc_entry_t));
+  char *state_text = NULL;
+  char *state_current = NULL;
   if (!entries) return false;
   pthread_mutex_lock(&g_dlc_backport_mutex);
   bool ok = false;
 
   size_t count = collect_installed_dlc(title_id, entries, DLC_MAX_ENTRIES);
-  char cache_root[MAX_PATH];
-  if (!ensure_title_cache_root(title_id, cache_root)) {
-    log_debug("  [DLC] cannot prepare cache root for %s: %s", title_id,
-              strerror(errno));
-    goto out;
-  }
-  char state_path[MAX_PATH], state_text[DLC_MAX_SIZE], state_current[DLC_MAX_SIZE];
-  int sn = snprintf(state_path, sizeof(state_path), "%s/state", cache_root);
-  if (sn <= 0 || (size_t)sn >= sizeof(state_path)) goto out;
+  char cache_root[MAX_PATH], state_path[MAX_PATH];
+  if (!title_cache_root_path(title_id, cache_root)) goto out;
   char backport_root[MAX_PATH];
   if (!resolve_backport_path_for_title(title_id, NULL, backport_root)) {
-    sn = snprintf(backport_root, sizeof(backport_root), "%s/%s",
-                  INSTALLED_BACKPORTS_PATH, title_id);
+    int sn = snprintf(backport_root, sizeof(backport_root), "%s/%s",
+                      INSTALLED_BACKPORTS_PATH, title_id);
     if (sn <= 0 || (size_t)sn >= sizeof(backport_root)) goto out;
   }
+  int sn = snprintf(state_path, sizeof(state_path), "%s/state", cache_root);
+  if (sn <= 0 || (size_t)sn >= sizeof(state_path)) goto out;
 
   if (count == 0) {
-    if (path_exists(cache_root) || path_exists(state_path)) {
+    if (path_exists(state_path)) {
       log_debug("  [DLC] %s: no installed DLC, cleaning generated backport",
                 title_id);
       cleanup_title_generated(title_id, backport_root, cache_root);
@@ -481,16 +487,22 @@ bool sm_dlc_backport_prepare_title(const char *title_id) {
     goto out;
   }
 
-  build_state_text(title_id, entries, count, state_text, sizeof(state_text));
+  if (mkdir_p(cache_root) != 0) {
+    log_debug("  [DLC] cannot prepare cache root for %s: %s", title_id,
+              strerror(errno));
+    goto out;
+  }
+  state_text = malloc(DLC_MAX_SIZE);
+  state_current = malloc(DLC_MAX_SIZE);
+  if (!state_text || !state_current) goto out;
+  build_state_text(title_id, entries, count, state_text, DLC_MAX_SIZE);
   bool state_matches = read_text_file(state_path, state_current,
-                                     sizeof(state_current), NULL) &&
+                                     DLC_MAX_SIZE, NULL) &&
                        strcmp(state_text, state_current) == 0;
-  if (state_matches &&
-      verify_backport_ready(backport_root, count)) {
+  if (state_matches && verify_backport_ready(backport_root, count)) {
     ok = true;
     goto out;
   }
-
   if (mkdir_p(backport_root) != 0) {
     log_debug("  [DLC] cannot create backport %s: %s", backport_root,
               strerror(errno));
@@ -530,6 +542,8 @@ bool sm_dlc_backport_prepare_title(const char *title_id) {
 
 out:
   pthread_mutex_unlock(&g_dlc_backport_mutex);
+  free(state_text);
+  free(state_current);
   free(entries);
   return ok;
 }
@@ -568,15 +582,16 @@ bool sm_dlc_backport_get_status(const char *title_id,
     if (n <= 0 || (size_t)n >= sizeof(out->backport_path))
       out->backport_path[0] = '\0';
   }
-  char cache_root[MAX_PATH];
-  if (ensure_title_cache_root(title_id, cache_root)) {
-    char state_path[MAX_PATH], state_text[DLC_MAX_SIZE];
+  char cache_root[MAX_PATH], state_path[MAX_PATH];
+  if (title_cache_root_path(title_id, cache_root)) {
     int n = snprintf(state_path, sizeof(state_path), "%s/state", cache_root);
-    if (n > 0 && (size_t)n < sizeof(state_path) &&
-        read_text_file(state_path, state_text, sizeof(state_text), NULL) &&
-        count > 0) {
-      char expected[DLC_MAX_SIZE];
-      build_state_text(title_id, entries, count, expected, sizeof(expected));
+    char *state_text = malloc(DLC_MAX_SIZE);
+    char *expected = malloc(DLC_MAX_SIZE);
+    bool read_ok = state_text && expected && n > 0 &&
+                   (size_t)n < sizeof(state_path) &&
+                   read_text_file(state_path, state_text, DLC_MAX_SIZE, NULL);
+    if (read_ok && count > 0) {
+      build_state_text(title_id, entries, count, expected, DLC_MAX_SIZE);
       if (strcmp(state_text, expected) == 0 &&
           verify_backport_ready(out->backport_path, count)) {
         out->prepared = true;
@@ -590,6 +605,8 @@ bool sm_dlc_backport_get_status(const char *title_id,
     } else {
       strlcpy(out->state, "pending", sizeof(out->state));
     }
+    free(state_text);
+    free(expected);
   } else {
     strlcpy(out->state, "no_cache", sizeof(out->state));
   }
