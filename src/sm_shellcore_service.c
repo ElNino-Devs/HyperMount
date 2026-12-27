@@ -434,6 +434,7 @@ static bool prepare_title_runtime(const char *title_id,
   if (!prepare_image_source(title_id, source_path,
                             mount_read_only_override))
     return false;
+  (void)sm_backport_module_case_for_source(source_path, title_id);
   sm_fakelib_prepare_title_cache(title_id, source_path);
   runtime_mount_state_lock();
   bool title_mounted = !runtime_sleep_mode_active() &&

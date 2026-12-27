@@ -36,5 +36,9 @@ bool mount_backport_overlay_for_title(const char *source_path,
                                       bool *unstable_found_out);
 // Remove discovery title/image mounts while preserving persistent metadata.
 bool release_scan_runtime_mounts(void);
+// Restore case-correct module filenames for a mounted read-only image via the
+// title backport overlay (used before mounting the backport at launch).
+bool sm_backport_module_case_for_source(const char *source_path,
+                                        const char *title_id);
 
 #endif

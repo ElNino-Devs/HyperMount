@@ -448,9 +448,10 @@ static uint64_t module_case_file_fingerprint(const module_case_file_t *file) {
 }
 
 static bool collect_module_case_files(const char *path, unsigned depth,
-                                      module_case_snapshot_t *snapshot) {
+                                      module_case_snapshot_t *snapshot,
+                                      bool launch_context) {
   if (depth > 32 || should_stop_requested() || runtime_sleep_mode_active() ||
-      sm_game_lifecycle_has_active_game())
+      (!launch_context && sm_game_lifecycle_has_active_game()))
     return false;
   DIR *dir = opendir(path);
   if (!dir)
@@ -458,7 +459,7 @@ static bool collect_module_case_files(const char *path, unsigned depth,
   bool complete = true;
   for (;;) {
     if (should_stop_requested() || runtime_sleep_mode_active() ||
-        sm_game_lifecycle_has_active_game()) {
+        (!launch_context && sm_game_lifecycle_has_active_game())) {
       complete = false;
       break;
     }
@@ -484,7 +485,8 @@ static bool collect_module_case_files(const char *path, unsigned depth,
     if (file.st.st_dev != snapshot->device)
       continue;
     if (S_ISDIR(file.st.st_mode)) {
-      if (!collect_module_case_files(file.path, depth + 1u, snapshot)) {
+      if (!collect_module_case_files(file.path, depth + 1u, snapshot,
+                                     launch_context)) {
         complete = false;
         break;
       }
@@ -577,7 +579,7 @@ static void repair_module_case_for_source(const char *path) {
       !is_local_ufs_or_bfs(path, &read_only) || read_only)
     return;
   module_case_snapshot_t snapshot = {.device = st.st_dev};
-  if (!collect_module_case_files(path, 0, &snapshot))
+  if (!collect_module_case_files(path, 0, &snapshot, false))
     goto cleanup;
   uint64_t fingerprint = 0;
   time_t now = time(NULL);
@@ -680,6 +682,270 @@ cleanup:
   free(snapshot.files);
 }
 
+
+typedef struct {
+  char name[256];
+} module_alias_t;
+
+enum { MAX_MODULE_ALIASES = 128 };
+
+static bool module_alias_add(module_alias_t *aliases, size_t *count,
+                             const char *name) {
+  size_t length = strlen(name);
+  if (length < 5 || length >= sizeof(aliases[0].name) ||
+      !is_module_filename(name))
+    return true;
+  const char *extension = strrchr(name, '.');
+  if (!extension || extension == name)
+    return true;
+  for (size_t i = 0; i < *count; ++i)
+    if (!strcmp(aliases[i].name, name))
+      return true;
+  if (*count >= MAX_MODULE_ALIASES)
+    return false;
+  memcpy(aliases[*count].name, name, length + 1u);
+  (*count)++;
+  return true;
+}
+
+// Collect module basenames quoted in the game's main executable, e.g.
+// "%s/Modules/Il2CppUserAssemblies.prx". Tokens are split on path separators
+// and punctuation so only filenames ending in .prx/.sprx are kept.
+static void scan_executable_prx_literals(const char *path,
+                                         module_alias_t *aliases,
+                                         size_t *alias_count) {
+  int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
+  if (fd < 0)
+    return;
+  unsigned char buffer[65536];
+  char token[256];
+  size_t token_length = 0;
+  for (;;) {
+    ssize_t count = read(fd, buffer, sizeof(buffer));
+    if (count < 0) {
+      if (errno == EINTR)
+        continue;
+      break;
+    }
+    if (count == 0)
+      break;
+    for (ssize_t i = 0; i < count; ++i) {
+      unsigned char c = buffer[i];
+      bool name_char = (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                       (c >= '0' && c <= '9') || c == '_' || c == '-' ||
+                       c == '.' || c == '+';
+      if (name_char) {
+        if (token_length < sizeof(token) - 1u)
+          token[token_length++] = (char)c;
+        else
+          token_length = 0;
+      } else if (token_length) {
+        token[token_length] = '\0';
+        token_length = 0;
+        if (!module_alias_add(aliases, alias_count, token)) {
+          close(fd);
+          return;
+        }
+      }
+    }
+  }
+  if (token_length) {
+    token[token_length] = '\0';
+    (void)module_alias_add(aliases, alias_count, token);
+  }
+  close(fd);
+}
+
+static bool ensure_backport_parent_dirs(const char *target_path) {
+  char dir[MAX_PATH];
+  const char *separator = strrchr(target_path, '/');
+  if (!separator)
+    return false;
+  size_t length = (size_t)(separator - target_path);
+  if (length == 0 || length >= sizeof(dir))
+    return false;
+  memcpy(dir, target_path, length);
+  dir[length] = '\0';
+  for (size_t i = 1; i <= length; ++i) {
+    if (i == length || dir[i] == '/') {
+      char saved = dir[i];
+      dir[i] = '\0';
+      if (mkdir(dir, 0777) != 0 && errno != EEXIST)
+        return false;
+      struct stat st;
+      if (stat(dir, &st) != 0 || !S_ISDIR(st.st_mode))
+        return false;
+      dir[i] = saved;
+    }
+  }
+  return true;
+}
+
+static void backport_one_module_file(const module_case_file_t *file,
+                                     const char *source_path,
+                                     const char *backport_root,
+                                     const char *alias_name,
+                                     size_t *created, size_t *existing,
+                                     size_t *failures) {
+  char target[MAX_PATH];
+  const char *relative = file->path + strlen(source_path);
+  while (*relative == '/')
+    relative++;
+  int written = snprintf(target, sizeof(target), "%s/%s", backport_root,
+                          relative);
+  if (written < 0 || (size_t)written >= sizeof(target)) {
+    (*failures)++;
+    return;
+  }
+  char *target_base = strrchr(target, '/') + 1;
+  size_t remaining = sizeof(target) - (size_t)(target_base - target);
+  if (strlen(alias_name) >= remaining) {
+    (*failures)++;
+    return;
+  }
+  strcpy(target_base, alias_name);
+
+  struct stat target_st;
+  if (lstat(target, &target_st) == 0) {
+    if (S_ISREG(target_st.st_mode) && target_st.st_size == file->st.st_size)
+      (*existing)++;
+    else
+      (*failures)++;
+    return;
+  }
+  if (errno != ENOENT || !ensure_backport_parent_dirs(target)) {
+    (*failures)++;
+    return;
+  }
+  char temporary[MAX_PATH];
+  int temp_written = snprintf(temporary, sizeof(temporary),
+                              "%s/.sm-case-%ld-%s", backport_root,
+                              (long)getpid(), alias_name);
+  if (temp_written < 0 || (size_t)temp_written >= sizeof(temporary)) {
+    (*failures)++;
+    return;
+  }
+  (void)unlink(temporary);
+  if (sm_storage_copy_path_progress(file->path, temporary, NULL, NULL,
+                                    NULL) != 0 ||
+      rename(temporary, target) != 0) {
+    (void)unlink(temporary);
+    (*failures)++;
+    return;
+  }
+  struct stat copied_st;
+  if (lstat(target, &copied_st) != 0 || !S_ISREG(copied_st.st_mode) ||
+      copied_st.st_size != file->st.st_size) {
+    (*failures)++;
+    return;
+  }
+  (*created)++;
+}
+
+// Read-only image mounts cannot be renamed in place. Restore the SELF's
+// original module filename (case) and aliases requested by the game's
+// executable by copying the module into the title's backport directory, which
+// is mounted as a unionfs overlay at launch.
+bool sm_backport_module_case_for_source(const char *source_path,
+                                        const char *title_id) {
+  if (!source_path || source_path[0] != '/' || !title_id ||
+      title_id[0] == '\0')
+    return true;
+  if (should_stop_requested() || runtime_sleep_mode_active())
+    return false;
+  struct stat root_st;
+  if (lstat(source_path, &root_st) != 0 || !S_ISDIR(root_st.st_mode))
+    return true;
+
+  module_case_snapshot_t snapshot = {.device = root_st.st_dev};
+  if (!collect_module_case_files(source_path, 0, &snapshot, true)) {
+    free(snapshot.files);
+    return false;
+  }
+
+  char backport_root[MAX_PATH];
+  if (!resolve_backport_path_for_title(title_id, NULL, backport_root))
+    (void)snprintf(backport_root, sizeof(backport_root),
+                   "/data/homebrew/backports/%s", title_id);
+
+  size_t created = 0, existing = 0, failures = 0;
+  // 1) Restore the filename case recorded inside each SELF.
+  for (size_t i = 0; i < snapshot.count; ++i) {
+    if (should_stop_requested() || runtime_sleep_mode_active())
+      break;
+    module_case_file_t *file = &snapshot.files[i];
+    char original[MAX_PATH];
+    if (!sm_self_read_original_filename(file->path, original))
+      continue;
+    const char *name = original;
+    for (const char *p = original; *p; ++p)
+      if (*p == '/' || *p == '\\')
+        name = p + 1;
+    const char *original_ext = strrchr(name, '.');
+    if (!is_module_filename(name) &&
+        (!original_ext || strcasecmp(original_ext, ".debug_prx")))
+      continue;
+    const char *source_name = strrchr(file->path, '/') + 1;
+    const char *source_ext = strrchr(source_name, '.');
+    if (!source_ext)
+      continue;
+    size_t stem_length = (size_t)(source_ext - source_name);
+    if ((size_t)(original_ext - name) != stem_length ||
+        strncasecmp(source_name, name, stem_length))
+      continue;
+    char target_name[MAX_PATH];
+    if (stem_length >= sizeof(target_name))
+      continue;
+    memcpy(target_name, name, stem_length);
+    strcpy(target_name + stem_length, source_ext);
+    if (!strcmp(target_name, source_name))
+      continue;
+    backport_one_module_file(file, source_path, backport_root, target_name,
+                             &created, &existing, &failures);
+  }
+
+  // 2) Add aliases for module filenames requested by string literals in the
+  // game's main executable but stored with a different case in the image.
+  module_alias_t *aliases =
+      calloc(MAX_MODULE_ALIASES, sizeof(*aliases));
+  size_t alias_count = 0;
+  if (aliases) {
+    static const char *const executable_names[] = {"eboot.bin", "eboot2.bin"};
+    for (size_t i = 0;
+         i < sizeof(executable_names) / sizeof(executable_names[0]); ++i) {
+      char executable_path[MAX_PATH];
+      int written = snprintf(executable_path, sizeof(executable_path), "%s/%s",
+                             source_path, executable_names[i]);
+      struct stat executable_st;
+      if (written > 0 && (size_t)written < sizeof(executable_path) &&
+          lstat(executable_path, &executable_st) == 0 &&
+          S_ISREG(executable_st.st_mode))
+        scan_executable_prx_literals(executable_path, aliases, &alias_count);
+    }
+    for (size_t a = 0; a < alias_count; ++a) {
+      for (size_t i = 0; i < snapshot.count; ++i) {
+        if (should_stop_requested() || runtime_sleep_mode_active())
+          break;
+        module_case_file_t *file = &snapshot.files[i];
+        const char *source_name = strrchr(file->path, '/') + 1;
+        if (!strcmp(source_name, aliases[a].name) ||
+            strcasecmp(source_name, aliases[a].name) != 0)
+          continue;
+        backport_one_module_file(file, source_path, backport_root,
+                                 aliases[a].name, &created, &existing,
+                                 &failures);
+      }
+    }
+    free(aliases);
+  }
+
+  if (created || failures)
+    log_debug("  [SELF] auto backport: %s -> %s created=%zu existing=%zu failures=%zu",
+              source_path, backport_root, created, existing, failures);
+  free(snapshot.files);
+  return true;
+}
+
 static bool try_collect_candidate_for_directory(
     const char *full_path, scan_candidate_t *candidates, int max_candidates,
     int *candidate_count, const scan_app_db_context_t *app_db,
@@ -707,6 +973,8 @@ static bool try_collect_candidate_for_directory(
     return true;
 
   repair_module_case_for_source(full_path);
+  if (is_under_image_mount_base(full_path))
+    (void)sm_backport_module_case_for_source(full_path, info.title_id);
   note_game_cache_source_seen(full_path, info.title_id, info.title_name);
 
   int duplicate_candidate_index = find_scan_candidate_index_by_title_id(
