@@ -372,10 +372,8 @@ static bool create_child_redirects_locked(int fd,
     }
     if (strcmp(entry->d_name, ".") == 0 || strcmp(entry->d_name, "..") == 0)
       continue;
-    if (source_root && (strcmp(entry->d_name, "fakelib") == 0 ||
-                        strcmp(entry->d_name, "fakelib2") == 0)) {
+    if (source_root && strcmp(entry->d_name, "fakelib2") == 0)
       continue;
-    }
 
     char child_source[MAX_PATH];
     char child_destination[MAX_PATH];
