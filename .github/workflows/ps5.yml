@@ -148,38 +148,24 @@ jobs:
           PATH="/usr/bin:$PATH" make clean
           PATH="/usr/bin:$PATH" make -j4 all PS5_SCE_STUBS_DIR="$GITHUB_WORKSPACE/ps5-sdk/sce_stubs"
 
-      - name: Create release archive
-        id: package
+      - name: Apply CRT firmware patch (14.00-14.42)
+        run: python3 tools/patch_fw_1423.py hypermount.elf
+
+      - name: Prepare release assets
         shell: bash
         run: |
           set -euo pipefail
-          version_tag="$(git describe --abbrev=6 --dirty --always --tags 2>/dev/null || echo "${GITHUB_SHA::7}")"
-          archive_name="ShadowMountPlus_${version_tag}.zip"
-          manifest_file=".github/release-files.txt"
-
-          mapfile -t release_files < <(tr -d '\r' < "${manifest_file}" | grep -Ev '^[[:space:]]*(#|$)')
-
-          if [ "${#release_files[@]}" -eq 0 ]; then
-            echo "Release manifest is empty: ${manifest_file}" >&2
-            exit 1
-          fi
-
-          for release_file in "${release_files[@]}"; do
-            if [ ! -f "${release_file}" ]; then
-              echo "Missing release file: ${release_file}" >&2
-              exit 1
-            fi
-          done
-
-          zip -9 "${archive_name}" "${release_files[@]}"
-
-          echo "archive_name=${archive_name}" >> "$GITHUB_OUTPUT"
+          mkdir -p dist
+          cp hypermount.elf dist/hypermount.elf
+          (cd dist && sha256sum hypermount.elf > hypermount.elf.sha256)
+          cp config.ini.example dist/config.ini.example
+          ls -l dist
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ steps.package.outputs.archive_name }}
-          path: ${{ steps.package.outputs.archive_name }}
+          name: hypermount-release-assets
+          path: dist/*
           if-no-files-found: error
 
   release:
@@ -192,12 +178,13 @@ jobs:
       - name: Download build artifacts
         uses: actions/download-artifact@v4
         with:
-          name: ${{ needs.build.outputs.archive_name }}
+          name: hypermount-release-assets
           path: dist
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ github.ref_name }}
+          name: HyperMount ${{ github.ref_name }}
           generate_release_notes: true
-          files: dist/${{ needs.build.outputs.archive_name }}
+          files: dist/*
