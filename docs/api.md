@@ -1,9 +1,9 @@
-# ShadowMount HTTP/JSON API v1
+# HyperMount HTTP/JSON API v1
 
 The machine-readable OpenAPI 3.1 description is available in
 [`openapi.yaml`](openapi.yaml).
 
-ShadowMount exposes its public API over HTTP/TCP. By default it listens on
+HyperMount exposes its public API over HTTP/TCP. By default it listens on
 `0.0.0.0:10101`, allowing clients on the local network to connect through the
 PS5's IPv4 address. Set `api_bind_address=127.0.0.1` for PS5-only access, or
 select a specific PS5 IPv4 address. Existing explicit settings are preserved.
@@ -13,7 +13,7 @@ These settings are applied on runtime config reload. `api_enabled` defaults to
 service without restarting the payload. An already-running storage job is
 allowed to finish, but no new jobs can be submitted while the API is disabled.
 
-`/data/shadowmount/index.html` overrides the web interface bundled into the
+`/data/hypermount/index.html` overrides the web interface bundled into the
 payload. If the file is absent, the same `web/index.html` built into the ELF is
 served automatically, so enabling the API always provides a landing page.
 
@@ -40,8 +40,8 @@ device.
 
 | Route | Request | Purpose |
 | --- | --- | --- |
-| `/` | GET | Serve `/data/shadowmount/index.html`, or the embedded page when it is absent |
-| `/api/v1/version` | `{}` | API and ShadowMount versions plus capabilities |
+| `/` | GET | Serve `/data/hypermount/index.html`, or the embedded page when it is absent |
+| `/api/v1/version` | `{}` | API and HyperMount versions plus capabilities |
 | `/api/v1/storage` | `{}` or `{"path":"smb://NAS"}` | Local storage listing and active SMB destinations, or capacity for one SMB path |
 | `/api/v1/storage/eject` | `{"path":"/mnt/usb0","source":"/dev/da1p1","mount_id":"1122334455667788"}` | Safely unmount an external USB drive; returns an asynchronous storage job |
 | `/api/v1/images` | `{}` | Complete image snapshot |
@@ -167,7 +167,7 @@ to set them fails the copy.
 
 ## Responses
 
-JSON responses include `X-ShadowMount-Local-Time` when the console's local-time
+JSON responses include `X-HyperMount-Local-Time` when the console's local-time
 conversion succeeds. Its integer value is Unix seconds shifted by the console's
 current timezone and daylight-saving offset. Treat it as local wall-clock fields
 (decode with UTC calendar functions), not as an absolute UTC timestamp.
@@ -183,7 +183,7 @@ A successful version response has this shape:
 {
   "status": 0,
   "api_version": 1,
-  "shadowmount_version": "1.7",
+  "hypermount_version": "1.7",
   "capabilities": ["web_ui", "storage_space", "list_images", "list_games", "game_info", "game_data_sizes", "game_icon", "mount_game", "unmount_game", "uninstall_game", "uninstall_game_content", "move_game_source", "copy_game_source", "delete_game_source", "unpack_game_image", "storage_job_status", "storage_job_cancel", "list_manual_sources", "add_manual_source", "remove_manual_source", "manage_settings", "read_debug_log", "read_kernel_log", "rescan"]
 }
 ```
@@ -306,7 +306,7 @@ Ejection is blocked when the selected volume contains the live game's source
 or backing chain, or its native PKG storage cannot be resolved. Unrelated
 volumes may be ejected during gameplay. Pending installation, launch/exit
 transitions, prepared inactive runtime mounts, attached images,
-ShadowMount-owned title mounts and other mounted partitions of the same
+HyperMount-owned title mounts and other mounted partitions of the same
 physical device also block ejection. Dependency failures distinguish
 `usb_mount_busy`, `usb_partition_busy` and `usb_image_busy`. A failed job
 includes `blocking_source` and `blocking_target`: a physical image path, or the
@@ -411,7 +411,7 @@ conflicting scan, storage operation, launch or release is in progress. An
 independent title may be mounted/unmounted during gameplay without replacing
 the live runtime owner; scanner cleanup may release these transient mounts. Clients
 must not retry this response in a tight loop. HTTP 404 with `ENOENT` means the
-title has no ShadowMount `mount.lnk` tracker.
+title has no HyperMount `mount.lnk` tracker.
 The optional mount `mode` is request-scoped and does not change `config.ini`.
 Accepted values are `ro`, `rw`, `r/o` and `r/w`; responses normalize them to
 `ro` or `rw`. It applies to every image layer needed for that title. A direct

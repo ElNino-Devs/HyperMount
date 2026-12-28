@@ -1,9 +1,9 @@
 openapi: 3.1.2
 info:
-  title: ShadowMount HTTP API
+  title: HyperMount HTTP API
   version: "1"
   description: |
-    HTTP/JSON API exposed by the ShadowMountPlus payload. The service has no
+    HTTP/JSON API exposed by the HyperMount payload. The service has no
     authentication and should only be exposed on a trusted network.
 servers:
   - url: http://127.0.0.1:10101
@@ -40,11 +40,11 @@ paths:
     get:
       operationId: getWebInterface
       summary: Get the optional web interface
-      description: Serves /data/shadowmount/index.html when it is a regular file.
+      description: Serves /data/hypermount/index.html when it is a regular file.
       tags: [Service]
       responses:
         "200":
-          description: ShadowMount web interface
+          description: HyperMount web interface
           headers:
             Access-Control-Allow-Origin:
               $ref: "#/components/headers/AllowOrigin"
@@ -1975,7 +1975,7 @@ components:
     VersionResponse:
       type: object
       additionalProperties: false
-      required: [status, api_version, shadowmount_version, capabilities]
+      required: [status, api_version, hypermount_version, capabilities]
       properties:
         status:
           type: integer
@@ -1983,7 +1983,7 @@ components:
         api_version:
           type: integer
           const: 1
-        shadowmount_version:
+        hypermount_version:
           type: string
         capabilities:
           type: array
@@ -2213,7 +2213,7 @@ components:
           description: Physical game folder, outer backing-image path or installed app.pkg.
         runtime_path:
           type: string
-          description: Runtime game directory used by ShadowMount; empty for installed PKGs.
+          description: Runtime game directory used by HyperMount; empty for installed PKGs.
         backport_path:
           type: string
           description: Backport directory found using the shared title backport resolver; empty when absent. Presence does not imply that fakelib is enabled or the overlay is mounted.

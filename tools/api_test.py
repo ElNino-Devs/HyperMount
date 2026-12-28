@@ -195,8 +195,8 @@ def test_version(client: ApiClient) -> None:
         integer_field(response, "api_version") == API_VERSION,
         "unsupported API version",
     )
-    version = response.get("shadowmount_version")
-    require(isinstance(version, str), "missing ShadowMount version")
+    version = response.get("hypermount_version")
+    require(isinstance(version, str), "missing HyperMount version")
     capabilities = response.get("capabilities")
     require(isinstance(capabilities, list), "missing API capabilities")
     required_capabilities = {
@@ -223,7 +223,7 @@ def test_version(client: ApiClient) -> None:
         required_capabilities.issubset(capabilities),
         "API does not advertise all mutation capabilities",
     )
-    print(f"[API-TEST] ShadowMount={version} API={API_VERSION}")
+    print(f"[API-TEST] HyperMount={version} API={API_VERSION}")
 
 
 def test_storage(client: ApiClient) -> int:
