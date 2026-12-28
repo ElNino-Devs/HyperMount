@@ -457,6 +457,9 @@ bool sm_dlc_backport_prepare_title(const char *title_id) {
   if (!title_id || title_id[0] == '\0' ||
       strlen(title_id) >= DLC_MAX_TITLE_ID)
     return false;
+  // PS4 add-ons are mounted by the system itself; dlc_emu is PS5-only.
+  if (strncmp(title_id, "PPSA", 4) != 0)
+    return true;
   if (g_dlc_backport_stopping || should_stop_requested() ||
       runtime_sleep_mode_active())
     return false;
@@ -553,6 +556,7 @@ out:
 
 bool sm_dlc_backport_clear_title(const char *title_id) {
   if (!title_id || title_id[0] == '\0') return false;
+  if (strncmp(title_id, "PPSA", 4) != 0) return true;
   char cache_root[MAX_PATH];
   if (!ensure_title_cache_root(title_id, cache_root)) return false;
   char backport_root[MAX_PATH];
@@ -574,6 +578,12 @@ bool sm_dlc_backport_get_status(const char *title_id,
   if (!title_id || title_id[0] == '\0' ||
       strlen(title_id) >= DLC_MAX_TITLE_ID)
     return false;
+  if (strncmp(title_id, "PPSA", 4) != 0) {
+    out->prepared = true;
+    out->dlc_count = 0;
+    strlcpy(out->state, "native", sizeof(out->state));
+    return true;
+  }
   dlc_entry_t *entries = calloc(DLC_MAX_ENTRIES, sizeof(dlc_entry_t));
   if (!entries) return false;
   pthread_mutex_lock(&g_dlc_backport_mutex);

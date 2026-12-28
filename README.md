@@ -2,6 +2,8 @@
 
 **HyperMount** is a community fork of ShadowMountPlus (by Drakmor and contributors, GPL-3.0) focused on automatic DLC support and the 14.xx firmware line.
 
+The `dlc_emu` overlay applies to PS5 (`PPSA*`) titles only; PS4 add-ons are mounted by the system itself.
+
 **Repository:** https://github.com/Fenix46/HyperMount
 
 **Maintainer:** Fenix46
