@@ -26,7 +26,7 @@
 #include "sm_scan.h"
 
 #define DLC_CACHE_ROOT "/data/hypermount/dlc"
-#define DLC_CACHE_REVISION "2"
+#define DLC_CACHE_REVISION "3"
 #define DLC_MAX_ENTRIES 256
 #define DLC_MAX_TITLE_ID 16
 #define DLC_MAX_DIR_NAME 32
@@ -334,16 +334,21 @@ static int dlc_extract_filter(const char *path, void *user) {
   return strcmp(path, "sce_sys/icon0.png") == 0;
 }
 
-static int install_dlc_appmeta_icon(const char *content_id,
+static int install_dlc_appmeta_icon(const char *title_id,
+                                    const dlc_entry_t *entry,
                                     const char *cache_dir) {
-  if (!content_id || !cache_dir || !valid_content_id(content_id)) return -1;
+  if (!title_id || !entry || !cache_dir ||
+      !valid_content_id(entry->content_id))
+    return -1;
   char src[MAX_PATH], dir[MAX_PATH], dst[MAX_PATH], tmp[MAX_PATH];
   int n = snprintf(src, sizeof(src), "%s/sce_sys/icon0.png", cache_dir);
   if (n <= 0 || (size_t)n >= sizeof(src)) return -1;
   struct stat st;
   if (stat(src, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) return 0;
-  n = snprintf(dir, sizeof(dir), "/user/appmeta/addcont/I00000002/%s",
-               content_id);
+  /* Shell reads add-on icons from the native icon_path:
+   * /user/appmeta/addcont/<title_id>/<dir_name>/icon0.png */
+  n = snprintf(dir, sizeof(dir), "/user/appmeta/addcont/%s/%s", title_id,
+               entry->dir_name);
   if (n <= 0 || (size_t)n >= sizeof(dir)) return -1;
   if (mkdir_p(dir) != 0) return -1;
   n = snprintf(dst, sizeof(dst), "%s/icon0.png", dir);
@@ -571,7 +576,7 @@ bool sm_dlc_backport_prepare_title(const char *title_id) {
                 entries[i].icon_path);
     else
       log_debug("  [DLC] %s native icon_path empty", entries[i].content_id);
-    int icon_rc = install_dlc_appmeta_icon(entries[i].content_id, cache_dir);
+    int icon_rc = install_dlc_appmeta_icon(title_id, &entries[i], cache_dir);
     if (icon_rc > 0)
       log_debug("  [DLC] %s appmeta icon installed", entries[i].content_id);
     else if (icon_rc == 0)

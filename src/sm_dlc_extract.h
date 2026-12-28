@@ -3,9 +3,10 @@
 
 #include <stddef.h>
 
-// Extracts the inner PFS files of a PS5 debug package (FIH/outer PFS,
-// plaintext or all-zero-passcode encrypted/NAPS/inner PFS with Kraken
-// blocks) into out_dir.
+// Extracts the inner PFS files and the plaintext CNT metadata files
+// (sce_sys/param.json, icons, PlayGo tables) of a PS5 debug package
+// (FIH/outer PFS, plaintext or all-zero-passcode encrypted/NAPS/inner PFS
+// with Kraken blocks) into out_dir.
 // filter(path, user) returning 0 skips the file; NULL extracts every file.
 // Returns 0 on success or -1 with a message in err.
 int sm_dlc_extract_pkg(const char *pkg_path, const char *out_dir,

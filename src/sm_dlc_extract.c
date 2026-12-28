@@ -43,6 +43,13 @@ static uint32_t rd_le32(const uint8_t *p) {
 static uint64_t rd_le64(const uint8_t *p) {
   return (uint64_t)rd_le32(p) | ((uint64_t)rd_le32(p + 4) << 32);
 }
+static uint32_t rd_be32(const uint8_t *p) {
+  return ((uint32_t)p[0] << 24) | ((uint32_t)p[1] << 16) |
+         ((uint32_t)p[2] << 8) | (uint32_t)p[3];
+}
+static uint64_t rd_be64(const uint8_t *p) {
+  return ((uint64_t)rd_be32(p) << 32) | (uint64_t)rd_be32(p + 4);
+}
 
 typedef struct {
   int fd;
@@ -1456,6 +1463,249 @@ static bool safe_rel_path(const char *path) {
   return true;
 }
 
+/* ---------------- CNT metadata container ---------------- */
+#define DLC_CNT_HEADER_SIZE 0x80u
+#define DLC_CNT_ENTRY_SIZE 0x20u
+#define DLC_CNT_MAX_ENTRIES 4096u
+#define DLC_CNT_ID_NAMES 0x0200u
+#define DLC_CNT_ENCRYPTED 0x80000000u
+
+static const char *cnt_well_known_name(uint32_t id) {
+  switch (id) {
+  case 0x0001: return "digests.bin";
+  case 0x0010: return "entry_keys.bin";
+  case 0x0020: return "image_key.bin";
+  case 0x0080: return "general_digests.bin";
+  case 0x0100: return "metas.bin";
+  case 0x0200: return "entry_names.bin";
+  case 0x0400: return "license.dat";
+  case 0x0401: return "license.info";
+  case 0x0402: return "nptitle.dat";
+  case 0x040a: return "imagedigs.dat";
+  case 0x1001: return "playgo-chunk.dat";
+  case 0x1200: return "icon0.png";
+  case 0x1220: return "pic0.png";
+  case 0x1240: return "snd0.at9";
+  case 0x1280: return "icon0.dds";
+  case 0x12a0: return "pic0.dds";
+  case 0x2000: return "param.json";
+  case 0x2010: return "playgo-hash-table.dat";
+  case 0x2011: return "playgo-ficm.dat";
+  default: return NULL;
+  }
+}
+
+static void cnt_entry_name(const uint8_t *names, size_t names_len,
+                           uint32_t name_offset, uint32_t id, char *out,
+                           size_t cap) {
+  size_t len = 0;
+  if (names && name_offset > 0 && name_offset < names_len) {
+    while (name_offset + len < names_len && names[name_offset + len] != 0 &&
+           len + 1 < cap) {
+      out[len] = (char)names[name_offset + len];
+      len++;
+    }
+  }
+  out[len] = '\0';
+  if (len == 0) {
+    const char *known = cnt_well_known_name(id);
+    if (known) {
+      size_t klen = strlen(known);
+      if (klen >= cap) klen = cap - 1;
+      memcpy(out, known, klen);
+      out[klen] = '\0';
+    }
+  }
+  char *lead = out;
+  while (*lead == '/' || *lead == '\\') lead++;
+  if (lead != out) memmove(out, lead, strlen(lead) + 1);
+  if (strncmp(out, "sce_sys/", 8) == 0)
+    memmove(out, out + 8, strlen(out + 8) + 1);
+}
+
+static bool cnt_plain_rel_path(const char *path) {
+  if (!path[0] || strchr(path, '\\') || strchr(path, ':')) return false;
+  const char *p = path;
+  for (;;) {
+    const char *slash = strchr(p, '/');
+    size_t len = slash ? (size_t)(slash - p) : strlen(p);
+    if (len == 0 || (len == 1 && p[0] == '.') ||
+        (len == 2 && p[0] == '.' && p[1] == '.'))
+      return false;
+    if (!slash) break;
+    p = slash + 1;
+  }
+  return true;
+}
+
+static int extract_cnt_metadata(Src *src, const Fih *fih, const char *out_dir,
+                                int (*filter)(const char *path, void *user),
+                                void *user, char *err, size_t err_len) {
+  uint8_t header[DLC_CNT_HEADER_SIZE];
+  if (fih->cnt_offset == 0 || fih->cnt_offset > src->len ||
+      src->len - fih->cnt_offset < DLC_CNT_HEADER_SIZE)
+    return 0;
+  if (src_read(src, fih->cnt_offset, header, sizeof(header), err, err_len))
+    return -1;
+  if (memcmp(header, "\x7f" "CNT", 4) != 0) return 0;
+  uint32_t entry_count = rd_be32(header + 16);
+  uint32_t table_offset = rd_be32(header + 24);
+  uint64_t body_offset = rd_be64(header + 0x20);
+  uint64_t body_size = rd_be64(header + 0x28);
+  if (entry_count == 0 || entry_count > DLC_CNT_MAX_ENTRIES) {
+    set_err(err, err_len, "implausible CNT entry count %u", entry_count);
+    return -1;
+  }
+  if (body_offset > UINT64_MAX - body_size) {
+    set_err(err, err_len, "CNT body range overflows");
+    return -1;
+  }
+  uint64_t cnt_size = body_offset + body_size;
+  if (cnt_size > src->len - fih->cnt_offset) {
+    set_err(err, err_len, "CNT body 0x%llx outside package",
+            (unsigned long long)cnt_size);
+    return -1;
+  }
+  uint64_t table_bytes = (uint64_t)entry_count * DLC_CNT_ENTRY_SIZE;
+  if ((uint64_t)table_offset > cnt_size ||
+      table_bytes > cnt_size - (uint64_t)table_offset) {
+    set_err(err, err_len, "CNT entry table outside container");
+    return -1;
+  }
+  uint8_t *table = malloc((size_t)table_bytes);
+  if (!table) {
+    set_err(err, err_len, "out of memory for CNT table");
+    return -1;
+  }
+  if (src_read(src, fih->cnt_offset + table_offset, table,
+               (size_t)table_bytes, err, err_len)) {
+    free(table);
+    return -1;
+  }
+  uint8_t *names = NULL;
+  size_t names_len = 0;
+  for (uint32_t i = 0; i < entry_count; ++i) {
+    const uint8_t *rec = table + (size_t)i * DLC_CNT_ENTRY_SIZE;
+    uint32_t id = rd_be32(rec);
+    uint32_t flags1 = rd_be32(rec + 8);
+    uint32_t offset = rd_be32(rec + 16);
+    uint32_t size = rd_be32(rec + 20);
+    if (id != DLC_CNT_ID_NAMES || (flags1 & DLC_CNT_ENCRYPTED) || size == 0)
+      continue;
+    if ((uint64_t)offset > cnt_size || (uint64_t)size > cnt_size - offset) {
+      set_err(err, err_len, "CNT names entry outside container");
+      free(table);
+      return -1;
+    }
+    names = malloc(size);
+    if (!names) {
+      set_err(err, err_len, "out of memory for CNT names");
+      free(table);
+      return -1;
+    }
+    if (src_read(src, fih->cnt_offset + offset, names, size, err, err_len)) {
+      free(names);
+      free(table);
+      return -1;
+    }
+    names_len = size;
+    break;
+  }
+  int rc = 0;
+  for (uint32_t i = 0; i < entry_count && rc == 0; ++i) {
+    const uint8_t *rec = table + (size_t)i * DLC_CNT_ENTRY_SIZE;
+    uint32_t id = rd_be32(rec);
+    uint32_t name_offset = rd_be32(rec + 4);
+    uint32_t flags1 = rd_be32(rec + 8);
+    uint32_t offset = rd_be32(rec + 16);
+    uint32_t size = rd_be32(rec + 20);
+    if (size == 0 || (flags1 & DLC_CNT_ENCRYPTED)) continue;
+    char name[256];
+    cnt_entry_name(names, names_len, name_offset, id, name, sizeof(name));
+    if (!name[0] || (strcmp(name, "unnamed.bin") == 0 && id != 0x040au))
+      continue;
+    if (!cnt_plain_rel_path(name)) {
+      set_err(err, err_len, "unsafe CNT entry name %s", name);
+      rc = -1;
+      break;
+    }
+    char rel[300];
+    int rlen = snprintf(rel, sizeof(rel), "sce_sys/%s", name);
+    if (rlen <= 0 || (size_t)rlen >= sizeof(rel)) {
+      set_err(err, err_len, "CNT entry path too long");
+      rc = -1;
+      break;
+    }
+    if (filter && !filter(rel, user)) continue;
+    if ((uint64_t)offset > cnt_size || (uint64_t)size > cnt_size - offset) {
+      set_err(err, err_len, "CNT entry %s outside container", rel);
+      rc = -1;
+      break;
+    }
+    uint8_t *bytes = malloc(size);
+    if (!bytes) {
+      set_err(err, err_len, "out of memory for CNT entry");
+      rc = -1;
+      break;
+    }
+    if (src_read(src, fih->cnt_offset + offset, bytes, size, err, err_len)) {
+      free(bytes);
+      rc = -1;
+      break;
+    }
+    char target[2048];
+    int written = snprintf(target, sizeof(target), "%s/%s", out_dir, rel);
+    if (written <= 0 || (size_t)written >= sizeof(target)) {
+      set_err(err, err_len, "output path too long");
+      free(bytes);
+      rc = -1;
+      break;
+    }
+    char dir[2048];
+    snprintf(dir, sizeof(dir), "%s", target);
+    char *slash = strrchr(dir, '/');
+    if (slash) {
+      *slash = 0;
+      if (mkdir_p(dir, err, err_len)) {
+        free(bytes);
+        rc = -1;
+        break;
+      }
+    }
+    int fd = open(target, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+    if (fd < 0) {
+      set_err(err, err_len, "create %s: %s", target, strerror(errno));
+      free(bytes);
+      rc = -1;
+      break;
+    }
+    size_t done = 0;
+    while (done < size) {
+      ssize_t w = write(fd, bytes + done, size - done);
+      if (w < 0) {
+        if (errno == EINTR) continue;
+        set_err(err, err_len, "write %s: %s", target, strerror(errno));
+        rc = -1;
+        break;
+      }
+      if (w == 0) {
+        set_err(err, err_len, "write %s: no progress", target);
+        rc = -1;
+        break;
+      }
+      done += (size_t)w;
+    }
+    if (close(fd) != 0 && rc == 0) {
+      set_err(err, err_len, "close %s: %s", target, strerror(errno));
+      rc = -1;
+    }
+    free(bytes);
+  }
+  free(names);
+  free(table);
+  return rc;
+}
+
 int sm_dlc_extract_pkg(const char *pkg_path, const char *out_dir,
                        int (*filter)(const char *path, void *user),
                        void *user, char *err, size_t err_len) {
@@ -1500,6 +1750,8 @@ int sm_dlc_extract_pkg(const char *pkg_path, const char *out_dir,
   memset(&image, 0, sizeof(image));
   if (inner_list_files(&inner, &files, &file_count, err, err_len)) goto done;
   if (mkdir_p(out_dir, err, err_len)) goto done;
+  if (extract_cnt_metadata(&src, &fih, out_dir, filter, user, err, err_len))
+    goto done;
   for (size_t i = 0; i < file_count; ++i) {
     FileRecord *f = &files[i];
     if (!safe_rel_path(f->path)) {
