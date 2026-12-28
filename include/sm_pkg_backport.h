@@ -6,9 +6,11 @@
 #include <sys/types.h>
 
 // Add child NSFS redirects immediately before the package process is spawned.
-// Files use plain redirects; missing directory subtrees use overlays. Up to
-// 256 redirect entries are tracked per sandbox. Missing backports and
-// non-NSFS app0 paths are harmless skips.
+// Installed NSFS app0 sandboxes first receive the module filename case
+// backport into the title backport directory. Files use plain redirects;
+// missing directory subtrees use overlays. Up to 256 redirect entries are
+// tracked per sandbox. Missing backports and non-NSFS app0 paths are harmless
+// skips.
 bool sm_pkg_backport_on_sandbox_ready(const char *title_id);
 // Query sources held by installed NSFS redirects, including pending cleanup.
 bool sm_pkg_backport_source_is_in_use(const char *path);

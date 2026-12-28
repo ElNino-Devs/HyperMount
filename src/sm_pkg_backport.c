@@ -9,8 +9,8 @@
 #include "sm_log.h"
 #include "sm_path_utils.h"
 #include "sm_pkg_backport.h"
-#include "sm_scan.h"
 #include "sm_runtime.h"
+#include "sm_scan.h"
 #include "sm_time.h"
 
 #define NSFS_CONTROL_DEVICE "/dev/nsfsctl"
@@ -77,6 +77,103 @@ _Static_assert(PKG_BACKPORT_MAX_REDIRECTS * MAX_PATH <= UINT32_MAX,
 static pthread_mutex_t g_pkg_backport_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pkg_backport_session_t
     g_pkg_backport_sessions[PKG_BACKPORT_MAX_SESSIONS];
+
+#define PKG_MODULE_CASE_CACHE_MAX 64u
+typedef struct {
+  char title_id[MAX_TITLE_ID];
+  uint64_t fingerprint;
+  bool valid;
+} pkg_module_case_cache_entry_t;
+
+static pkg_module_case_cache_entry_t
+    g_pkg_module_case_cache[PKG_MODULE_CASE_CACHE_MAX];
+static size_t g_pkg_module_case_cache_next;
+static pthread_mutex_t g_pkg_module_case_cache_mutex = PTHREAD_MUTEX_INITIALIZER;
+
+static uint64_t pkg_module_case_hash(uint64_t hash, const void *data,
+                                     size_t length) {
+  const unsigned char *bytes = data;
+  for (size_t i = 0; i < length; ++i)
+    hash = (hash ^ bytes[i]) * 1099511628211ull;
+  return hash;
+}
+
+static uint64_t pkg_module_case_hash_field(uint64_t hash, int64_t value) {
+  uint64_t field = (uint64_t)value;
+  return pkg_module_case_hash(hash, &field, sizeof(field));
+}
+
+static uint64_t pkg_module_case_fingerprint(const char *title_id,
+                                            const char *app0_path) {
+  uint64_t hash = 14695981039346656037ull;
+  hash = pkg_module_case_hash(hash, title_id, strlen(title_id));
+  static const char *const files[] = {
+      "eboot.bin", "eboot2.bin", "sce_sys/param.sfo"};
+  for (size_t i = 0; i < sizeof(files) / sizeof(files[0]); ++i) {
+    char path[MAX_PATH];
+    int written = snprintf(path, sizeof(path), "%s/%s", app0_path, files[i]);
+    struct stat st;
+    bool found = written > 0 && (size_t)written < sizeof(path) &&
+                 lstat(path, &st) == 0;
+    hash = pkg_module_case_hash_field(hash, found ? 1 : 0);
+    if (!found)
+      continue;
+    hash = pkg_module_case_hash_field(hash, (int64_t)st.st_ino);
+    hash = pkg_module_case_hash_field(hash, (int64_t)st.st_size);
+    hash = pkg_module_case_hash_field(hash, (int64_t)st.st_mtim.tv_sec);
+    hash = pkg_module_case_hash_field(hash, (int64_t)st.st_mtim.tv_nsec);
+    hash = pkg_module_case_hash_field(hash, (int64_t)st.st_ctim.tv_sec);
+    hash = pkg_module_case_hash_field(hash, (int64_t)st.st_ctim.tv_nsec);
+  }
+  return hash;
+}
+
+static bool pkg_module_case_cached(const char *title_id, uint64_t fingerprint) {
+  bool matched = false;
+  pthread_mutex_lock(&g_pkg_module_case_cache_mutex);
+  for (size_t i = 0; i < PKG_MODULE_CASE_CACHE_MAX; ++i) {
+    if (g_pkg_module_case_cache[i].valid &&
+        g_pkg_module_case_cache[i].fingerprint == fingerprint &&
+        strcmp(g_pkg_module_case_cache[i].title_id, title_id) == 0) {
+      matched = true;
+      break;
+    }
+  }
+  pthread_mutex_unlock(&g_pkg_module_case_cache_mutex);
+  return matched;
+}
+
+static void pkg_module_case_store(const char *title_id, uint64_t fingerprint) {
+  pthread_mutex_lock(&g_pkg_module_case_cache_mutex);
+  pkg_module_case_cache_entry_t *entry = NULL;
+  for (size_t i = 0; i < PKG_MODULE_CASE_CACHE_MAX; ++i) {
+    if (g_pkg_module_case_cache[i].valid &&
+        strcmp(g_pkg_module_case_cache[i].title_id, title_id) == 0) {
+      entry = &g_pkg_module_case_cache[i];
+      break;
+    }
+  }
+  if (!entry) {
+    entry = &g_pkg_module_case_cache[g_pkg_module_case_cache_next];
+    g_pkg_module_case_cache_next =
+        (g_pkg_module_case_cache_next + 1u) % PKG_MODULE_CASE_CACHE_MAX;
+  }
+  memset(entry, 0, sizeof(*entry));
+  (void)strlcpy(entry->title_id, title_id, sizeof(entry->title_id));
+  entry->fingerprint = fingerprint;
+  entry->valid = true;
+  pthread_mutex_unlock(&g_pkg_module_case_cache_mutex);
+}
+
+static void prepare_pkg_module_case_backport(const char *title_id,
+                                             const char *app0_path) {
+  uint64_t fingerprint = pkg_module_case_fingerprint(title_id, app0_path);
+  if (pkg_module_case_cached(title_id, fingerprint))
+    return;
+  if (!sm_backport_module_case_for_source(app0_path, title_id))
+    return;
+  pkg_module_case_store(title_id, fingerprint);
+}
 
 bool sm_pkg_backport_source_is_in_use(const char *path) {
   if (!path || !path[0])
@@ -613,19 +710,24 @@ bool sm_pkg_backport_on_sandbox_ready(const char *title_id) {
   if (!title_id || !is_supported_game_title_id(title_id))
     return true;
 
+  char app0_path[MAX_PATH];
+  pkg_backport_namespace_id_t namespace_id;
+  bool app0_resolved =
+      resolve_pkg_app0_path(title_id, app0_path, &namespace_id) == 0;
+  int app0_errno = app0_resolved ? 0 : errno;
+  if (app0_resolved)
+    prepare_pkg_module_case_backport(title_id, app0_path);
+
   char source[MAX_PATH];
   if (!resolve_backport_path_for_title(title_id, NULL, source))
     return true;
 
-  char app0_path[MAX_PATH];
-  pkg_backport_namespace_id_t namespace_id;
-  if (!resolve_pkg_app0_path(title_id, app0_path, &namespace_id)) {
-    int resolve_errno = errno;
-    bool skipped = resolve_errno == ENOENT || resolve_errno == ENOTDIR;
+  if (!app0_resolved) {
+    bool skipped = app0_errno == ENOENT || app0_errno == ENOTDIR;
     if (!skipped)
       log_debug("  [BKP][NSFS] package app0 lookup failed: title=%s error=%d (%s)",
-                title_id, resolve_errno, strerror(resolve_errno));
-    errno = resolve_errno;
+                title_id, app0_errno, strerror(app0_errno));
+    errno = app0_errno;
     return skipped;
   }
 
