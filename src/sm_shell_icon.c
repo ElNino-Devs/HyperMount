@@ -10,6 +10,7 @@
 #define SM_SHELL_ICON_TITLE_ID "FAKE10101"
 #define SM_SHELL_ICON_DIR APP_BASE "/" SM_SHELL_ICON_TITLE_ID
 #define SM_SHELL_ICON_SCE_SYS_DIR SM_SHELL_ICON_DIR "/sce_sys"
+#define SM_SHELL_ICON_APPMETA_DIR APPMETA_BASE "/" SM_SHELL_ICON_TITLE_ID
 
 extern unsigned char smp_icon_png[];
 extern unsigned int smp_icon_png_len;
@@ -61,33 +62,57 @@ static bool install_asset(const char *path, const unsigned char *data,
   return false;
 }
 
-void sm_shell_icon_install_if_missing(void) {
-  if (is_installed(SM_SHELL_ICON_TITLE_ID)) {
-    log_debug("  [SHELLICON] already installed: %s",
-              SM_SHELL_ICON_TITLE_ID);
-    return;
-  }
-
-  if (!ensure_directory(SM_SHELL_ICON_DIR) ||
+static bool stage_icon_files(void) {
+  if (!ensure_directory(APP_BASE) || !ensure_directory(SM_SHELL_ICON_DIR) ||
       !ensure_directory(SM_SHELL_ICON_SCE_SYS_DIR)) {
     log_debug("  [SHELLICON] failed to create app directory: %s",
               strerror(errno));
-    return;
+    return false;
   }
 
   if (!install_asset(SM_SHELL_ICON_SCE_SYS_DIR "/icon0.png", smp_icon_png,
                      (size_t)smp_icon_png_len)) {
     log_debug("  [SHELLICON] failed to stage icon0.png: %s",
               strerror(errno));
-    return;
+    return false;
   }
   if (!install_asset(SM_SHELL_ICON_SCE_SYS_DIR "/param.json",
                      assets_shell_icon_param_json,
                      (size_t)assets_shell_icon_param_json_len)) {
     log_debug("  [SHELLICON] failed to stage param.json: %s",
               strerror(errno));
-    return;
+    return false;
   }
+
+  // The launcher metadata is copied to appmeta by the system installer on
+  // first registration; refresh it in place so existing installations pick
+  // up the current name and icon too.
+  if (!ensure_directory(APPMETA_BASE) ||
+      !ensure_directory(SM_SHELL_ICON_APPMETA_DIR)) {
+    log_debug("  [SHELLICON] failed to create appmeta directory: %s",
+              strerror(errno));
+    return false;
+  }
+  if (!install_asset(SM_SHELL_ICON_APPMETA_DIR "/icon0.png", smp_icon_png,
+                     (size_t)smp_icon_png_len)) {
+    log_debug("  [SHELLICON] failed to stage appmeta icon0.png: %s",
+              strerror(errno));
+    return false;
+  }
+  if (!install_asset(SM_SHELL_ICON_APPMETA_DIR "/param.json",
+                     assets_shell_icon_param_json,
+                     (size_t)assets_shell_icon_param_json_len)) {
+    log_debug("  [SHELLICON] failed to stage appmeta param.json: %s",
+              strerror(errno));
+    return false;
+  }
+  return true;
+}
+
+void sm_shell_icon_install_if_missing(void) {
+  bool already_installed = is_installed(SM_SHELL_ICON_TITLE_ID);
+  if (!stage_icon_files())
+    return;
 
   int result = 0;
   if (!sm_install_register_title_dir(SM_SHELL_ICON_TITLE_ID, APP_BASE "/",
@@ -103,5 +128,6 @@ void sm_shell_icon_install_if_missing(void) {
   }
 
   invalidate_app_db_title_cache();
-  log_debug("  [SHELLICON] installed: %s", SM_SHELL_ICON_TITLE_ID);
+  log_debug("  [SHELLICON] %s: %s", already_installed ? "updated" : "installed",
+            SM_SHELL_ICON_TITLE_ID);
 }

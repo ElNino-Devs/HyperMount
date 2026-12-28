@@ -41,7 +41,8 @@ release of mount resources, and new management features.
 - The built-in library interface offers search, filters, game cards, source
   management, scanning, settings, and log viewing.
 - A HyperMount launcher is installed in the PS5 menu and opens the local
-  web interface.
+  web interface. Existing installations refresh the launcher name and icon in
+  place on startup.
 - HTTP/JSON API v1 provides access to images, games, and storage devices, as
   well as game mounting, source management, settings, and scanning.
 - Background jobs can copy, move, unpack an image, or delete a source. Their
