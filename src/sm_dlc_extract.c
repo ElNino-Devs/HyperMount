@@ -1,4 +1,5 @@
 #include "sm_dlc_extract.h"
+#include "sm_dlc_crypto.h"
 #include "sm_dlc_kraken.h"
 
 #include <errno.h>
@@ -99,7 +100,7 @@ static int src_read(Src *s, uint64_t off, void *buf, size_t len, char *err,
 /* ---------------- FIH header ---------------- */
 typedef struct {
   uint16_t format_version;
-  uint64_t pfs_offset, pfs_size, superblock_offset;
+  uint64_t pfs_offset, pfs_size, superblock_offset, cnt_offset;
 } Fih;
 
 static int fih_read(Src *src, Fih *fih, char *err, size_t err_len) {
@@ -118,6 +119,7 @@ static int fih_read(Src *src, Fih *fih, char *err, size_t err_len) {
   fih->pfs_offset = rd_le64(h + 0x10);
   fih->pfs_size = rd_le64(h + 0x18);
   fih->superblock_offset = rd_le64(h + 0x20);
+  fih->cnt_offset = rd_le64(h + 0x58);
   if (fih->pfs_offset == 0 || fih->pfs_size > src->len - fih->pfs_offset) {
     set_err(err, err_len, "PFS segment 0x%llx+0x%llx outside package",
             (unsigned long long)fih->pfs_offset,
@@ -152,10 +154,20 @@ typedef struct {
   InodeLayout layout;
   PfsInode *inodes;
   size_t inode_count;
+  bool encrypted;
+  bool *inner_data_blocks;
+  uint64_t sb_block;
+  uint64_t block_count;
+  uint8_t xts_tweak_key[16];
+  uint8_t xts_data_key[16];
+  uint8_t *block_cache;
+  uint64_t cache_block;
+  bool cache_valid;
 } OuterPfs;
 
 typedef struct {
   Src *src;
+  OuterPfs *pfs;
   uint64_t base, block_size, size;
   uint64_t *blocks;
   size_t block_count;
@@ -219,6 +231,41 @@ static bool parse_inode(const uint8_t *rec, size_t rec_len,
   return true;
 }
 
+static int outer_block_read(OuterPfs *p, uint64_t block, const uint8_t **out,
+                            char *err, size_t err_len) {
+  if (block >= p->block_count) {
+    set_err(err, err_len, "outer block %llu out of range",
+            (unsigned long long)block);
+    return -1;
+  }
+  if (p->cache_valid && p->cache_block == block) {
+    *out = p->block_cache;
+    return 0;
+  }
+  if (!p->block_cache) {
+    p->block_cache = malloc((size_t)p->sb.block_size);
+    if (!p->block_cache) {
+      set_err(err, err_len, "out of memory for outer block");
+      return -1;
+    }
+  }
+  if (src_read(p->src, p->base + block * p->sb.block_size, p->block_cache,
+               (size_t)p->sb.block_size, err, err_len))
+    return -1;
+  if (p->encrypted && block != p->sb_block) {
+    bool inner_data = p->inner_data_blocks && p->inner_data_blocks[block];
+    uint64_t tweak = inner_data ? block : ((1ull << 47) | block);
+    sm_aes128_xts_crypt(p->xts_tweak_key, p->xts_data_key, tweak,
+                        p->block_cache, (size_t)p->sb.block_size, false);
+  }
+  p->cache_block = block;
+  p->cache_valid = true;
+  *out = p->block_cache;
+  return 0;
+}
+
+static void outer_drop_block_cache(OuterPfs *p) { p->cache_valid = false; }
+
 static int outer_open(OuterPfs *p, Src *src, const Fih *fih, char *err,
                       size_t err_len) {
   memset(p, 0, sizeof(*p));
@@ -237,9 +284,45 @@ static int outer_open(OuterPfs *p, Src *src, const Fih *fih, char *err,
     return -1;
   }
   bool plain = memcmp(p->sb.seed, "PPRPLAIN-NOAUTH!", 16) == 0;
-  if ((p->sb.mode & 4) && !plain) {
-    set_err(err, err_len, "encrypted outer PFS is not supported");
+  p->block_count = p->size / p->sb.block_size;
+  if (p->block_count == 0 || p->size % p->sb.block_size != 0) {
+    set_err(err, err_len, "outer PFS segment is not block aligned");
     return -1;
+  }
+  if (at >= p->base && (at - p->base) % p->sb.block_size == 0)
+    p->sb_block = (at - p->base) / p->sb.block_size;
+  else
+    p->sb_block = UINT64_MAX;
+  if ((p->sb.mode & 4) && !plain) {
+    if (p->sb_block >= p->block_count) {
+      set_err(err, err_len, "outer superblock is not on a PFS block");
+      return -1;
+    }
+    if (fih->cnt_offset == 0 || fih->cnt_offset > src->len ||
+        src->len - fih->cnt_offset < 0x100) {
+      set_err(err, err_len, "package CNT header is outside the file");
+      return -1;
+    }
+    uint8_t cnt[0x100];
+    if (src_read(src, fih->cnt_offset, cnt, sizeof(cnt), err, err_len))
+      return -1;
+    if (memcmp(cnt, "\x7f" "CNT", 4) != 0) {
+      set_err(err, err_len, "package CNT header magic mismatch");
+      return -1;
+    }
+    uint8_t content_id[48];
+    memset(content_id, 0, sizeof(content_id));
+    size_t content_len = 0;
+    while (content_len < sizeof(content_id) && cnt[0x40 + content_len] != 0)
+      content_len++;
+    if (content_len < 16) {
+      set_err(err, err_len, "package CNT content id is invalid");
+      return -1;
+    }
+    memcpy(content_id, cnt + 0x40, content_len);
+    sm_pfs_derive_outer_xts_keys(content_id, p->sb.seed, p->xts_tweak_key,
+                                 p->xts_data_key);
+    p->encrypted = true;
   }
   if (p->sb.dinode_count == 0 || p->sb.dinode_count > (1u << 20)) {
     set_err(err, err_len, "invalid outer inode count %llu",
@@ -252,21 +335,33 @@ static int outer_open(OuterPfs *p, Src *src, const Fih *fih, char *err,
     set_err(err, err_len, "outer block too small for inode layout");
     return -1;
   }
-  if (p->sb.dinode_block_count > p->size / p->sb.block_size ||
-      (p->sb.inode_table_block > p->size / p->sb.block_size)) {
+  if (p->sb.dinode_block_count > p->block_count ||
+      p->sb.inode_table_block > p->block_count - p->sb.dinode_block_count) {
     set_err(err, err_len, "outer inode table outside PFS segment");
     return -1;
   }
   uint64_t table_len = p->sb.dinode_block_count * p->sb.block_size;
-  uint64_t table_at = p->base + p->sb.inode_table_block * p->sb.block_size;
   uint8_t *table = malloc((size_t)table_len);
   if (!table) {
     set_err(err, err_len, "out of memory for outer inode table");
     return -1;
   }
-  if (src_read(src, table_at, table, (size_t)table_len, err, err_len)) {
-    free(table);
-    return -1;
+  for (uint64_t k = 0; k < p->sb.dinode_block_count; ++k) {
+    const uint8_t *blk = NULL;
+    if (outer_block_read(p, p->sb.inode_table_block + k, &blk, err, err_len)) {
+      free(table);
+      return -1;
+    }
+    memcpy(table + k * p->sb.block_size, blk, (size_t)p->sb.block_size);
+  }
+  if (p->encrypted) {
+    p->inner_data_blocks =
+        calloc((size_t)p->block_count, sizeof(bool));
+    if (!p->inner_data_blocks) {
+      free(table);
+      set_err(err, err_len, "out of memory for outer block map");
+      return -1;
+    }
   }
   p->inode_count = (size_t)p->sb.dinode_count;
   p->inodes = calloc(p->inode_count, sizeof(PfsInode));
@@ -291,28 +386,27 @@ static int outer_open(OuterPfs *p, Src *src, const Fih *fih, char *err,
 
 static void outer_close(OuterPfs *p) {
   free(p->inodes);
+  free(p->inner_data_blocks);
+  free(p->block_cache);
   p->inodes = NULL;
+  p->inner_data_blocks = NULL;
+  p->block_cache = NULL;
   p->inode_count = 0;
+  p->cache_valid = false;
 }
 
-static int outer_walk_indirect(const OuterPfs *p, uint64_t block, size_t depth,
+static int outer_walk_indirect(OuterPfs *p, uint64_t block, size_t depth,
                                uint64_t count, size_t per_block,
                                uint64_t *out, size_t *out_count, char *err,
                                size_t err_len) {
-  if (block > (UINT64_MAX - p->base) / p->sb.block_size) {
-    set_err(err, err_len, "outer block pointer out of range");
-    return -1;
-  }
-  uint64_t at = p->base + block * p->sb.block_size;
+  const uint8_t *cached = NULL;
+  if (outer_block_read(p, block, &cached, err, err_len)) return -1;
   uint8_t *buf = malloc((size_t)p->sb.block_size);
   if (!buf) {
     set_err(err, err_len, "out of memory for indirect block");
     return -1;
   }
-  if (src_read(p->src, at, buf, (size_t)p->sb.block_size, err, err_len)) {
-    free(buf);
-    return -1;
-  }
+  memcpy(buf, cached, (size_t)p->sb.block_size);
   for (size_t i = 0; i < per_block && *out_count < count; ++i) {
     uint64_t ptr;
     if (!layout_pointer(&p->layout, buf, (size_t)p->sb.block_size, i, &ptr)) {
@@ -332,7 +426,7 @@ static int outer_walk_indirect(const OuterPfs *p, uint64_t block, size_t depth,
   return 0;
 }
 
-static int outer_file_open(const OuterPfs *p, uint32_t ino, OuterFile *f,
+static int outer_file_open(OuterPfs *p, uint32_t ino, OuterFile *f,
                            char *err, size_t err_len) {
   memset(f, 0, sizeof(*f));
   if (ino >= p->inode_count) {
@@ -345,6 +439,7 @@ static int outer_file_open(const OuterPfs *p, uint32_t ino, OuterFile *f,
     return -1;
   }
   f->src = p->src;
+  f->pfs = p;
   f->base = p->base;
   f->block_size = p->sb.block_size;
   f->size = in->size;
@@ -395,6 +490,26 @@ static int outer_file_read(const OuterFile *f, uint64_t offset, void *buf,
   }
   uint8_t *out = buf;
   size_t done = 0;
+  OuterPfs *pfs = f->pfs;
+  if (pfs && pfs->encrypted) {
+    while (done < len) {
+      uint64_t pos = offset + done;
+      size_t index = (size_t)(pos / f->block_size);
+      uint64_t within = pos % f->block_size;
+      const uint8_t *blk = NULL;
+      if (index >= f->block_count) {
+        set_err(err, err_len, "outer file block index out of range");
+        return -1;
+      }
+      if (outer_block_read(pfs, f->blocks[index], &blk, err, err_len))
+        return -1;
+      size_t avail = (size_t)(f->block_size - within);
+      size_t n = avail < (len - done) ? avail : (len - done);
+      memcpy(out + done, blk + within, n);
+      done += n;
+    }
+    return 0;
+  }
   while (done < len) {
     uint64_t pos = offset + done;
     size_t index = (size_t)(pos / f->block_size);
@@ -491,7 +606,7 @@ static int dirents_next(Dirents *d, uint32_t *ino, uint32_t *kind,
   return 0;
 }
 
-static int outer_find(const OuterPfs *p, const char *name, uint32_t *out_ino,
+static int outer_find(OuterPfs *p, const char *name, uint32_t *out_ino,
                       bool *found, char *err, size_t err_len) {
   *found = false;
   uint32_t *stack = malloc(p->inode_count * sizeof(uint32_t));
@@ -544,6 +659,22 @@ static int outer_find(const OuterPfs *p, const char *name, uint32_t *out_ino,
     free(bytes);
   }
   free(stack); free(seen);
+  return 0;
+}
+
+static int outer_mark_inner_image_blocks(OuterPfs *p, char *err,
+                                         size_t err_len) {
+  if (!p->encrypted) return 0;
+  uint32_t ino = 0;
+  bool found = false;
+  if (outer_find(p, "pfs_image.dat", &ino, &found, err, err_len)) return -1;
+  if (!found) return 0;
+  OuterFile f;
+  if (outer_file_open(p, ino, &f, err, err_len)) return -1;
+  for (size_t i = 0; i < f.block_count; ++i)
+    if (f.blocks[i] < p->block_count) p->inner_data_blocks[f.blocks[i]] = true;
+  outer_file_close(&f);
+  outer_drop_block_cache(p);
   return 0;
 }
 
@@ -1252,11 +1383,6 @@ static int inner_list_files(InnerImage *im, FileRecord **files,
     free(out);
     return -1;
   }
-  if (n == 0) {
-    free(out);
-    set_err(err, err_len, "inner tree has no files under uroot");
-    return -1;
-  }
   *files = out; *count = n;
   return 0;
 }
@@ -1339,6 +1465,11 @@ int sm_dlc_extract_pkg(const char *pkg_path, const char *out_dir,
   if (fih_read(&src, &fih, err, err_len)) { src_close(&src); return -1; }
   OuterPfs outer;
   if (outer_open(&outer, &src, &fih, err, err_len)) { src_close(&src); return -1; }
+  if (outer_mark_inner_image_blocks(&outer, err, err_len)) {
+    outer_close(&outer);
+    src_close(&src);
+    return -1;
+  }
   int rc = -1;
   uint8_t *naps_blob = NULL;
   OuterFile image;

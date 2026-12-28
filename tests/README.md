@@ -15,3 +15,13 @@ Add `-fsanitize=thread -g` to the compiler command to check for data races on
 hosts that support ThreadSanitizer.
 If WSL reports `unexpected memory mapping`, run the instrumented binary with
 `setarch x86_64 -R /tmp/shadowmount-test-config` to disable ASLR for that process.
+
+`test_dlc_crypto.c` checks the PS5 outer PFS key schedule (SHA3-256 EKPFS,
+HMAC-SHA256 newCrypt XTS keys) and a known AES-XTS block vector from a native
+debug package:
+
+```sh
+cc -std=gnu11 -O2 -Wall -Wextra -Werror -Iinclude \
+  tests/test_dlc_crypto.c src/sm_dlc_crypto.c -o /tmp/hypermount-test-dlc-crypto
+/tmp/hypermount-test-dlc-crypto
+```
