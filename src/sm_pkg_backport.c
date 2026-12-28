@@ -165,14 +165,134 @@ static void pkg_module_case_store(const char *title_id, uint64_t fingerprint) {
   pthread_mutex_unlock(&g_pkg_module_case_cache_mutex);
 }
 
-static void prepare_pkg_module_case_backport(const char *title_id,
-                                             const char *app0_path) {
-  uint64_t fingerprint = pkg_module_case_fingerprint(title_id, app0_path);
-  if (pkg_module_case_cached(title_id, fingerprint))
+#define PKG_MODULE_CASE_SCAN_QUEUE_MAX 8u
+#define PKG_MODULE_CASE_SCAN_START_DELAY_US 3000000ull
+
+typedef struct {
+  char title_id[MAX_TITLE_ID];
+  char app0_path[MAX_PATH];
+} pkg_module_case_task_t;
+
+static pthread_mutex_t g_pkg_scan_mutex = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t g_pkg_scan_cond = PTHREAD_COND_INITIALIZER;
+static pkg_module_case_task_t
+    g_pkg_scan_queue[PKG_MODULE_CASE_SCAN_QUEUE_MAX];
+static size_t g_pkg_scan_head;
+static size_t g_pkg_scan_count;
+static bool g_pkg_scan_worker_active;
+static bool g_pkg_scan_stopping;
+
+static bool pkg_module_case_source_present(const char *app0_path) {
+  char path[MAX_PATH];
+  int written = snprintf(path, sizeof(path), "%s/eboot.bin", app0_path);
+  struct stat st;
+  return written > 0 && (size_t)written < sizeof(path) &&
+         lstat(path, &st) == 0 && S_ISREG(st.st_mode);
+}
+
+static void *pkg_module_case_worker(void *arg) {
+  (void)arg;
+  for (;;) {
+    pkg_module_case_task_t task;
+    pthread_mutex_lock(&g_pkg_scan_mutex);
+    while (g_pkg_scan_count == 0 && !g_pkg_scan_stopping)
+      pthread_cond_wait(&g_pkg_scan_cond, &g_pkg_scan_mutex);
+    if (g_pkg_scan_stopping) {
+      g_pkg_scan_worker_active = false;
+      pthread_mutex_unlock(&g_pkg_scan_mutex);
+      break;
+    }
+    task = g_pkg_scan_queue[g_pkg_scan_head];
+    g_pkg_scan_head = (g_pkg_scan_head + 1u) % PKG_MODULE_CASE_SCAN_QUEUE_MAX;
+    g_pkg_scan_count--;
+    pthread_mutex_unlock(&g_pkg_scan_mutex);
+
+    // Let the launch finish its critical setup before touching a large app0.
+    for (unsigned i = 0;
+         i < PKG_MODULE_CASE_SCAN_START_DELAY_US / 100000u; ++i) {
+      if (g_pkg_scan_stopping || should_stop_requested() ||
+          runtime_sleep_mode_active())
+        break;
+      usleep(100000u);
+    }
+    if (g_pkg_scan_stopping || should_stop_requested() ||
+        runtime_sleep_mode_active())
+      continue;
+
+    if (!pkg_module_case_source_present(task.app0_path))
+      continue;
+    uint64_t before = pkg_module_case_fingerprint(task.title_id,
+                                                  task.app0_path);
+    if (pkg_module_case_cached(task.title_id, before))
+      continue;
+    uint64_t started = monotonic_time_us();
+    log_debug("  [SELF] pkg module case scan start: %s (%s)",
+              task.title_id, task.app0_path);
+    bool ok = sm_backport_module_case_for_source(task.app0_path,
+                                                 task.title_id);
+    uint64_t after = pkg_module_case_fingerprint(task.title_id,
+                                                 task.app0_path);
+    if (!ok || should_stop_requested() || runtime_sleep_mode_active() ||
+        before != after || !pkg_module_case_source_present(task.app0_path))
+      continue;
+    pkg_module_case_store(task.title_id, after);
+    uint64_t elapsed_ms =
+        (monotonic_time_us() - started) / 1000ull;
+    log_debug("  [SELF] pkg module case scan done: %s in %llu ms",
+              task.title_id, (unsigned long long)elapsed_ms);
+  }
+  return NULL;
+}
+
+static void queue_pkg_module_case_backport(const char *title_id,
+                                           const char *app0_path) {
+  pthread_mutex_lock(&g_pkg_scan_mutex);
+  if (g_pkg_scan_stopping) {
+    pthread_mutex_unlock(&g_pkg_scan_mutex);
     return;
-  if (!sm_backport_module_case_for_source(app0_path, title_id))
+  }
+  for (size_t i = 0; i < g_pkg_scan_count; ++i) {
+    size_t slot = (g_pkg_scan_head + i) % PKG_MODULE_CASE_SCAN_QUEUE_MAX;
+    if (strcmp(g_pkg_scan_queue[slot].title_id, title_id) == 0) {
+      (void)strlcpy(g_pkg_scan_queue[slot].app0_path, app0_path,
+                    sizeof(g_pkg_scan_queue[slot].app0_path));
+      pthread_mutex_unlock(&g_pkg_scan_mutex);
+      return;
+    }
+  }
+  if (g_pkg_scan_count >= PKG_MODULE_CASE_SCAN_QUEUE_MAX) {
+    pthread_mutex_unlock(&g_pkg_scan_mutex);
     return;
-  pkg_module_case_store(title_id, fingerprint);
+  }
+  size_t slot =
+      (g_pkg_scan_head + g_pkg_scan_count) % PKG_MODULE_CASE_SCAN_QUEUE_MAX;
+  memset(&g_pkg_scan_queue[slot], 0, sizeof(g_pkg_scan_queue[slot]));
+  (void)strlcpy(g_pkg_scan_queue[slot].title_id, title_id,
+                sizeof(g_pkg_scan_queue[slot].title_id));
+  (void)strlcpy(g_pkg_scan_queue[slot].app0_path, app0_path,
+                sizeof(g_pkg_scan_queue[slot].app0_path));
+  g_pkg_scan_count++;
+  if (!g_pkg_scan_worker_active) {
+    pthread_attr_t attr;
+    pthread_t thread;
+    if (pthread_attr_init(&attr) == 0) {
+      (void)pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+      if (pthread_create(&thread, &attr, pkg_module_case_worker, NULL) == 0)
+        g_pkg_scan_worker_active = true;
+      pthread_attr_destroy(&attr);
+    }
+  }
+  pthread_cond_signal(&g_pkg_scan_cond);
+  pthread_mutex_unlock(&g_pkg_scan_mutex);
+}
+
+static void stop_pkg_module_case_worker(void) {
+  pthread_mutex_lock(&g_pkg_scan_mutex);
+  g_pkg_scan_stopping = true;
+  g_pkg_scan_count = 0;
+  g_pkg_scan_head = 0;
+  pthread_cond_broadcast(&g_pkg_scan_cond);
+  pthread_mutex_unlock(&g_pkg_scan_mutex);
 }
 
 bool sm_pkg_backport_source_is_in_use(const char *path) {
@@ -716,7 +836,7 @@ bool sm_pkg_backport_on_sandbox_ready(const char *title_id) {
       resolve_pkg_app0_path(title_id, app0_path, &namespace_id) == 0;
   int app0_errno = app0_resolved ? 0 : errno;
   if (app0_resolved)
-    prepare_pkg_module_case_backport(title_id, app0_path);
+    queue_pkg_module_case_backport(title_id, app0_path);
 
   char source[MAX_PATH];
   if (!resolve_backport_path_for_title(title_id, NULL, source))
@@ -850,6 +970,7 @@ void sm_pkg_backport_on_exit(pid_t pid) {
 }
 
 void sm_pkg_backport_shutdown(void) {
+  stop_pkg_module_case_worker();
   pthread_mutex_lock(&g_pkg_backport_mutex);
   for (size_t i = 0; i < PKG_BACKPORT_MAX_SESSIONS; ++i) {
     pkg_backport_session_t *session = &g_pkg_backport_sessions[i];
