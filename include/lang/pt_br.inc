@@ -1,11 +1,11 @@
 static const char *const g_pt_br[SM_L10N_COUNT] = {
     /* English: Go to Debug Settings */
     [SM_L10N_ACTION_DEBUG_SETTINGS] = "Ir para as Configurações de Depuração",
-    /* English: HyperMount v%s\n© Drakmor and Community */
-    [SM_L10N_STARTUP] = "HyperMount v%s\n© Drakmor e a comunidade",
-    /* English: HyperMount v%s\n© Drakmor and Community\nControl: http://%s:%u */
+    /* English: HyperMount v%s\nFork of ShadowMountPlus by Drakmor | Maintainer: Fenix46 */
+    [SM_L10N_STARTUP] = "HyperMount v%s\nFork of ShadowMountPlus by Drakmor | Maintainer: Fenix46",
+    /* English: HyperMount v%s\nFork of ShadowMountPlus by Drakmor | Maintainer: Fenix46 */
     [SM_L10N_STARTUP_WEB] =
-        "HyperMount v%s\n© Drakmor e a comunidade\nControle: http://%s:%u",
+        "HyperMount v%s\nFork of ShadowMountPlus by Drakmor | Maintainer: Fenix46\nControle: http://%s:%u",
     /* English: HyperMount: recursive_scan=1 is deprecated, using scan_depth=2. */
     [SM_L10N_RECURSIVE_SCAN_DEPRECATED] = "HyperMount: recursive_scan=1 está obsoleto, usando scan_depth=2.",
     /* English: HyperMount: scan depth %u enabled. */

@@ -1,11 +1,11 @@
 static const char *const g_hu_hu[SM_L10N_COUNT] = {
     /* English: Go to Debug Settings */
     [SM_L10N_ACTION_DEBUG_SETTINGS] = "Ugrás a hibakeresési beállításokhoz",
-    /* English: HyperMount v%s\n© Drakmor and Community */
-    [SM_L10N_STARTUP] = "HyperMount v%s\n© Drakmor és a közösség",
-    /* English: HyperMount v%s\n© Drakmor and Community\nControl: http://%s:%u */
+    /* English: HyperMount v%s\nFork of ShadowMountPlus by Drakmor | Maintainer: Fenix46 */
+    [SM_L10N_STARTUP] = "HyperMount v%s\nFork of ShadowMountPlus by Drakmor | Maintainer: Fenix46",
+    /* English: HyperMount v%s\nFork of ShadowMountPlus by Drakmor | Maintainer: Fenix46 */
     [SM_L10N_STARTUP_WEB] =
-        "HyperMount v%s\n© Drakmor és a közösség\nVezérlés: http://%s:%u",
+        "HyperMount v%s\nFork of ShadowMountPlus by Drakmor | Maintainer: Fenix46\nVezérlés: http://%s:%u",
     /* English: HyperMount: recursive_scan=1 is deprecated, using scan_depth=2. */
     [SM_L10N_RECURSIVE_SCAN_DEPRECATED] = "HyperMount: a recursive_scan=1 elavult, scan_depth=2 lesz használva.",
     /* English: HyperMount: scan depth %u enabled. */

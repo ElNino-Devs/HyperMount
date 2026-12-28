@@ -649,10 +649,12 @@ int main(void) {
   char firmware_version[32];
   get_firmware_version_string(firmware_version);
   log_debug(
-      "HyperMount v%s exFAT/UFS/PFS/LVD/MD. "
-      "FW: %s. "
-      "Build: %s. "
-      "Thx to VoidWhisper/Gezine/Earthonion/EchoStretch/Drakmor",
+      "HyperMount v%s standalone fork of ShadowMountPlus "
+      "(exFAT/UFS/PFS/LVD/MD). Maintainer: Fenix46. "
+      "Original ShadowMountPlus by Drakmor. "
+      "Adds automatic DLC/backport and 14.xx features. "
+      "FW: %s. Build: %s. "
+      "Credits: VoidWhisper/Gezine/Earthonion/EchoStretch/Drakmor",
       SHADOWMOUNT_VERSION, firmware_version, SHADOWMOUNT_BUILD_TIME);
   if (restarted_previous_instance)
     log_debug("[RESTART] Previous instance stopped, continuing startup");

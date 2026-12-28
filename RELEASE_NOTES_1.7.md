@@ -1,6 +1,8 @@
-# HyperMount 1.7
+# HyperMount 0.1.0
 
-Version `1.7` is a major HyperMount update compared with `1.6`.
+HyperMount `0.1.0` is the first standalone HyperMount release: an independent
+fork of ShadowMountPlus (by Drakmor and contributors) that keeps the 1.7
+codebase and adds automatic DLC/backport support and 14.xx firmware support.
 It focuses on the game lifecycle, performance with large libraries, safe
 release of mount resources, and new management features.
 

@@ -1,8 +1,8 @@
 static const char *const g_en_us[SM_L10N_COUNT] = {
     [SM_L10N_ACTION_DEBUG_SETTINGS] = "Go to Debug Settings",
-    [SM_L10N_STARTUP] = "HyperMount v%s\n© Drakmor and Community",
+    [SM_L10N_STARTUP] = "HyperMount v%s\nFork of ShadowMountPlus by Drakmor | Maintainer: Fenix46",
     [SM_L10N_STARTUP_WEB] =
-        "HyperMount v%s\n© Drakmor and Community\nControl: http://%s:%u",
+        "HyperMount v%s\nFork of ShadowMountPlus by Drakmor | Maintainer: Fenix46\nControl: http://%s:%u",
     [SM_L10N_RECURSIVE_SCAN_DEPRECATED] =
         "HyperMount: recursive_scan=1 is deprecated, using scan_depth=2.",
     [SM_L10N_SCAN_DEPTH_ENABLED] = "HyperMount: scan depth %u enabled.",

@@ -2,7 +2,9 @@
 
 **HyperMount** is a community fork of ShadowMountPlus (by Drakmor and contributors, GPL-3.0) focused on automatic DLC support and the 14.xx firmware line.
 
-**Repository:** https://github.com/drakmor/shadowMountPlus
+**Repository:** https://github.com/Fenix46/HyperMount
+
+**Maintainer:** Fenix46
 
 **Discord:** https://discord.gg/x2Ppvzwjhm
 
@@ -637,10 +639,11 @@ If a game is mounted but does not start:
 * **Large Games:** For massive games (100GB+), allow a few extra seconds for the system to verify file integrity before the "Installed" notification appears.
 
 ## Credits
-* **Drakmor** - Evolution of HyperMount to HyperMount
+* **Fenix46** - HyperMount maintainer and standalone fork development
+* **Drakmor** - Evolution of ShadowMount to ShadowMountPlus
 
 * **Special Thanks:**
-    * VoidWhisper for HyperMount
+    * VoidWhisper for ShadowMount
     * BestPig for BackPort
     * EchoStretch for kstuff-toggle and etc
     * Gezine
