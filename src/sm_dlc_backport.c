@@ -26,6 +26,7 @@
 #include "sm_scan.h"
 
 #define DLC_CACHE_ROOT "/data/hypermount/dlc"
+#define DLC_CACHE_REVISION "2"
 #define DLC_MAX_ENTRIES 256
 #define DLC_MAX_TITLE_ID 16
 #define DLC_MAX_DIR_NAME 32
@@ -36,6 +37,7 @@ typedef struct {
   char dir_name[32];
   char title_name[129];
   char version[13];
+  char icon_path[257];
   char pkg_path[MAX_PATH];
   uint64_t pkg_size;
   int64_t pkg_mtime;
@@ -277,6 +279,7 @@ static size_t collect_installed_dlc(const char *title_id, dlc_entry_t *out,
       e->content_id[sizeof(e->content_id) - 1] = '\0';
       e->version[sizeof(e->version) - 1] = '\0';
       e->title_name[sizeof(e->title_name) - 1] = '\0';
+      e->icon_path[sizeof(e->icon_path) - 1] = '\0';
       if (!valid_content_id(e->content_id)) continue;
       const char *dir = e->content_id + strlen(e->content_id) - 16;
       dlc_entry_t *d = &out[count];
@@ -285,6 +288,7 @@ static size_t collect_installed_dlc(const char *title_id, dlc_entry_t *out,
       strlcpy(d->dir_name, dir, sizeof(d->dir_name));
       strlcpy(d->title_name, e->title_name, sizeof(d->title_name));
       strlcpy(d->version, e->version, sizeof(d->version));
+      strlcpy(d->icon_path, e->icon_path, sizeof(d->icon_path));
       if (!find_dlc_pkg_path(title_id, d->dir_name, d->pkg_path)) {
         log_debug("  [DLC] %s: ac.pkg missing for %s", title_id,
                   d->content_id);
@@ -315,7 +319,8 @@ static size_t collect_installed_dlc(const char *title_id, dlc_entry_t *out,
 static void build_state_text(const char *title_id, const dlc_entry_t *entries,
                              size_t count, char *buf, size_t cap) {
   size_t used = 0;
-  used += (size_t)snprintf(buf + used, cap - used, "%s\n", title_id);
+  used += (size_t)snprintf(buf + used, cap - used, "%s|rev%s\n", title_id,
+                           DLC_CACHE_REVISION);
   for (size_t i = 0; i < count && used < cap; ++i)
     used += (size_t)snprintf(buf + used, cap - used, "%s|%s|%llu|%lld\n",
                              entries[i].content_id, entries[i].dir_name,
@@ -325,7 +330,36 @@ static void build_state_text(const char *title_id, const dlc_entry_t *entries,
 
 static int dlc_extract_filter(const char *path, void *user) {
   (void)user;
-  return strncmp(path, "sce_sys/", 8) != 0;
+  if (strncmp(path, "sce_sys/", 8) != 0) return 1;
+  return strcmp(path, "sce_sys/icon0.png") == 0;
+}
+
+static int install_dlc_appmeta_icon(const char *content_id,
+                                    const char *cache_dir) {
+  if (!content_id || !cache_dir || !valid_content_id(content_id)) return -1;
+  char src[MAX_PATH], dir[MAX_PATH], dst[MAX_PATH], tmp[MAX_PATH];
+  int n = snprintf(src, sizeof(src), "%s/sce_sys/icon0.png", cache_dir);
+  if (n <= 0 || (size_t)n >= sizeof(src)) return -1;
+  struct stat st;
+  if (stat(src, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0) return 0;
+  n = snprintf(dir, sizeof(dir), "/user/appmeta/addcont/I00000002/%s",
+               content_id);
+  if (n <= 0 || (size_t)n >= sizeof(dir)) return -1;
+  if (mkdir_p(dir) != 0) return -1;
+  n = snprintf(dst, sizeof(dst), "%s/icon0.png", dir);
+  if (n <= 0 || (size_t)n >= sizeof(dst)) return -1;
+  struct stat dst_st;
+  if (stat(dst, &dst_st) == 0 && S_ISREG(dst_st.st_mode) &&
+      dst_st.st_size == st.st_size)
+    return 1;
+  n = snprintf(tmp, sizeof(tmp), "%s/.icon0.png.tmp.%ld", dir, (long)getpid());
+  if (n <= 0 || (size_t)n >= sizeof(tmp)) return -1;
+  (void)unlink(tmp);
+  if (!copy_file_contents(src, tmp) || rename(tmp, dst) != 0) {
+    (void)unlink(tmp);
+    return -1;
+  }
+  return 1;
 }
 
 static bool verify_backport_ready(const char *backport_root, size_t count) {
@@ -396,8 +430,8 @@ static bool prepare_cache_entry(const char *cache_root, dlc_entry_t *e,
   n = snprintf(marker, sizeof(marker), "%s/%s.state", cache_root, e->dir_name);
   if (n <= 0 || (size_t)n >= sizeof(marker)) return false;
   char expected[128];
-  int en = snprintf(expected, sizeof(expected), "%llu %lld\n",
-                    (unsigned long long)e->pkg_size,
+  int en = snprintf(expected, sizeof(expected), "%s %llu %lld\n",
+                    DLC_CACHE_REVISION, (unsigned long long)e->pkg_size,
                     (long long)e->pkg_mtime);
   if (en <= 0 || (size_t)en >= sizeof(expected)) return false;
   char current[128];
@@ -532,6 +566,20 @@ bool sm_dlc_backport_prepare_title(const char *title_id) {
                 strerror(errno));
       goto out;
     }
+    if (entries[i].icon_path[0])
+      log_debug("  [DLC] %s native icon_path=%s", entries[i].content_id,
+                entries[i].icon_path);
+    else
+      log_debug("  [DLC] %s native icon_path empty", entries[i].content_id);
+    int icon_rc = install_dlc_appmeta_icon(entries[i].content_id, cache_dir);
+    if (icon_rc > 0)
+      log_debug("  [DLC] %s appmeta icon installed", entries[i].content_id);
+    else if (icon_rc == 0)
+      log_debug("  [DLC] %s no sce_sys/icon0.png in package",
+                entries[i].content_id);
+    else
+      log_debug("  [DLC] %s appmeta icon install failed",
+                entries[i].content_id);
   }
   if (!write_dlc_ini(backport_root, entries, count)) {
     log_debug("  [DLC] cannot write dlc_emu.ini for %s", title_id);
