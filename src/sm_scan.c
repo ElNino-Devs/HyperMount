@@ -1701,6 +1701,47 @@ static void collect_scan_candidates_from_manual_list(
   log_debug("  [MANUAL] scanned %d manual source(s)", ctx.path_count);
 }
 
+static void collect_scan_candidates_from_registered_links(
+    scan_candidate_t *candidates, int max_candidates, int *candidate_count,
+    const scan_app_db_context_t *app_db,
+    char discovered_param_roots[][MAX_PATH], int *discovered_param_root_count,
+    bool *unstable_found_out) {
+  if (should_stop_requested() || runtime_sleep_mode_active())
+    return;
+
+  DIR *dir = opendir(APP_BASE);
+  if (!dir)
+    return;
+
+  int checked = 0;
+  int found = 0;
+  struct dirent *entry;
+  while ((entry = readdir(dir)) != NULL) {
+    if (should_stop_requested() || runtime_sleep_mode_active())
+      break;
+    const char *title_id = entry->d_name;
+    if (!is_supported_game_title_id(title_id))
+      continue;
+    char source[MAX_PATH];
+    if (!read_mount_link(title_id, source, sizeof(source)) || !source[0])
+      continue;
+    struct stat st;
+    if (stat(source, &st) != 0 || !S_ISDIR(st.st_mode))
+      continue;
+    checked++;
+    if (try_collect_candidate_for_directory(
+            source, candidates, max_candidates, candidate_count, app_db,
+            discovered_param_roots, discovered_param_root_count, true, NULL,
+            unstable_found_out)) {
+      found++;
+    }
+  }
+  closedir(dir);
+  if (checked > 0)
+    log_debug("  [REGSCAN] checked %d registered source(s), %d candidate(s)",
+              checked, found);
+}
+
 static void uninstall_blocked_ppsa_titles(
     const struct AppDbTitleList *blocked_ppsa_titles,
     bool blocked_ppsa_titles_ready) {
@@ -1799,6 +1840,10 @@ int collect_scan_candidates(scan_candidate_t *candidates, int max_candidates,
   }
 
   collect_scan_candidates_from_manual_list(
+      candidates, max_candidates, &candidate_count, &app_db,
+      g_scan_workspace.discovered_param_roots, &discovered_param_root_count,
+      unstable_found_out);
+  collect_scan_candidates_from_registered_links(
       candidates, max_candidates, &candidate_count, &app_db,
       g_scan_workspace.discovered_param_roots, &discovered_param_root_count,
       unstable_found_out);

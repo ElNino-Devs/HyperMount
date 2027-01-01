@@ -2325,23 +2325,28 @@ static void handle_scan(struct MHD_Connection *fd,
 
 static void handle_database_rebuild(struct MHD_Connection *fd) {
   if (runtime_sleep_mode_active()) {
+    log_debug("  [DBREBUILD] rejected: rest mode");
     send_operation_error_response(fd, EBUSY, "rest_mode");
     return;
   }
   if (sm_game_lifecycle_has_active_game()) {
+    log_debug("  [DBREBUILD] rejected: game active");
     send_operation_error_response(fd, EBUSY, "game_active");
     return;
   }
   if (sm_shellcore_background_work_blocked()) {
+    log_debug("  [DBREBUILD] rejected: runtime prepared/busy");
     send_operation_error_response(fd, EBUSY, "runtime_prepared");
     return;
   }
   if (!sm_scanner_try_begin_external_mutation()) {
+    log_debug("  [DBREBUILD] rejected: scanner busy");
     send_operation_error_response(fd, EBUSY, "scanner_busy");
     return;
   }
   if (!sm_shellcore_try_begin_external_mutation()) {
     sm_scanner_end_external_mutation();
+    log_debug("  [DBREBUILD] rejected: shellcore busy");
     send_operation_error_response(fd, EBUSY, "runtime_busy");
     return;
   }
