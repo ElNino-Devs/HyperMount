@@ -46,6 +46,7 @@ device.
 | `/api/v1/storage/eject` | `{"path":"/mnt/usb0","source":"/dev/da1p1","mount_id":"1122334455667788"}` | Safely unmount an external USB drive; returns an asynchronous storage job |
 | `/api/v1/images` | `{}` | Complete image snapshot |
 | `/api/v1/scan` | `{"reset_attempts":false}` | Queue an immediate full rescan; optionally reset title and image retry counters |
+| `/api/v1/database/rebuild` | `{}` | Manually rebuild missing app.db/appinfo.db entries for installed packages under `/user/app` and `/mnt/ext1/user/app`; backs up both databases first |
 | `/api/v1/manual/list` | `{}` | List direct paths to individual game folders or images from `manual.lst` |
 | `/api/v1/manual/add` | `{"path":"/mnt/usb0/games/PPSA12345"}` | Idempotently add one game source to `manual.lst` |
 | `/api/v1/manual/remove` | `{"path":"/mnt/usb0/games/PPSA12345"}` | Remove matching source lines from `manual.lst` |

@@ -1420,6 +1420,46 @@ paths:
         "413":
           description: Range exceeds 512 KiB.
 
+  /api/v1/database/rebuild:
+    post:
+      operationId: rebuildDatabase
+      summary: Rebuild missing app.db/appinfo.db entries for installed packages
+      description: Manual-only operation. Backs up app.db and appinfo.db first, then restores missing rows for base packages under /user/app and /mnt/ext1/user/app. Refuses while a game is active, rest mode is active, a scan/storage mutation is running, or another rebuild is running.
+      tags: [Library]
+      requestBody:
+        $ref: "#/components/requestBodies/EmptyRequest"
+      responses:
+        "200":
+          description: Rebuild summary.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, found, restored, skipped, failed, backup_created]
+                properties:
+                  status: {type: integer, enum: [0]}
+                  found: {type: integer, minimum: 0}
+                  restored: {type: integer, minimum: 0}
+                  skipped: {type: integer, minimum: 0}
+                  failed: {type: integer, minimum: 0}
+                  backup_created: {type: boolean}
+                  backup_path: {type: string}
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [title_id, action]
+                      properties:
+                        title_id: {type: string}
+                        action: {type: string, enum: [restored, skipped, failed]}
+                        detail: {type: string}
+        "409":
+          $ref: "#/components/responses/Busy"
+        "500":
+          description: Database/schema error.
+        "501":
+          description: Unsupported database schema.
+
 components:
   requestBodies:
     EmptyRequest:

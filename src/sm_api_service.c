@@ -13,6 +13,7 @@
 #include "sm_api_service.h"
 #include "sm_appdb.h"
 #include "sm_config_mount.h"
+#include "sm_db_rebuild.h"
 #include "sm_dlc_backport.h"
 #include "sm_filesystem.h"
 #include "sm_game_cache.h"
@@ -727,7 +728,8 @@ static void handle_version(struct MHD_Connection *fd) {
       !append_json_string(capabilities, "manage_settings") ||
       !append_json_string(capabilities, "read_debug_log") ||
       !append_json_string(capabilities, "read_kernel_log") ||
-      !append_json_string(capabilities, "rescan")) {
+      !append_json_string(capabilities, "rescan") ||
+      !append_json_string(capabilities, "rebuild_database")) {
     json_object_put(capabilities);
     json_object_put(response);
     send_out_of_memory_response(fd);
@@ -2232,6 +2234,7 @@ static const char *operation_error_message(int status, const char *reason) {
       {"unpack_mounted", "image runtime is already mounted or prepared; unmount it before unpacking"},
       {"storage_busy", "a storage operation is already running; wait for it to finish"},
       {"storage_unavailable", "storage service is stopping or unavailable"},
+      {"db_rebuild_busy", "a database rebuild is already running"},
       {"usb_disk_busy", "the drive has other mounted partitions, game links or attached images; unmount them first"},
       {"usb_mount_busy", "a dependent mount uses this drive; unmount its game or application and retry"},
       {"usb_partition_busy", "another partition of this drive is mounted; unmount that partition and retry"},
@@ -2312,6 +2315,93 @@ static void handle_scan(struct MHD_Connection *fd,
   if (!add_json_bool(response, "queued", true) ||
       !add_scan_queue_fields(response, true) ||
       !add_json_bool(response, "reset_attempts", reset_attempts)) {
+    json_object_put(response);
+    send_out_of_memory_response(fd);
+    return;
+  }
+  (void)send_json_object(fd, 200, response);
+  json_object_put(response);
+}
+
+static void handle_database_rebuild(struct MHD_Connection *fd) {
+  if (runtime_sleep_mode_active()) {
+    send_operation_error_response(fd, EBUSY, "rest_mode");
+    return;
+  }
+  if (sm_game_lifecycle_has_active_game()) {
+    send_operation_error_response(fd, EBUSY, "game_active");
+    return;
+  }
+  if (sm_shellcore_background_work_blocked()) {
+    send_operation_error_response(fd, EBUSY, "runtime_prepared");
+    return;
+  }
+  if (!sm_scanner_try_begin_external_mutation()) {
+    send_operation_error_response(fd, EBUSY, "scanner_busy");
+    return;
+  }
+  if (!sm_shellcore_try_begin_external_mutation()) {
+    sm_scanner_end_external_mutation();
+    send_operation_error_response(fd, EBUSY, "runtime_busy");
+    return;
+  }
+
+  sm_db_rebuild_result_t result;
+  int rc = sm_db_rebuild_run(&result);
+  sm_shellcore_end_external_mutation();
+  sm_scanner_end_external_mutation();
+  if (rc == EBUSY) {
+    sm_db_rebuild_result_free(&result);
+    send_operation_error_response(fd, EBUSY, "db_rebuild_busy");
+    return;
+  }
+  if (rc != 0) {
+    sm_db_rebuild_result_free(&result);
+    send_error_response(fd, rc == EINVAL ? 501 : 500, rc,
+                        rc == EINVAL ? "database schema is not supported"
+                                     : strerror(rc));
+    return;
+  }
+  invalidate_app_db_title_cache();
+  struct json_object *response = new_status_response(0);
+  struct json_object *items = json_object_new_array();
+  if (!response || !items) {
+    if (response) json_object_put(response);
+    if (items) json_object_put(items);
+    sm_db_rebuild_result_free(&result);
+    send_out_of_memory_response(fd);
+    return;
+  }
+  bool ok = add_json_int(response, "found", (int64_t)result.found) &&
+            add_json_int(response, "restored", (int64_t)result.restored) &&
+            add_json_int(response, "skipped", (int64_t)result.skipped) &&
+            add_json_int(response, "failed", (int64_t)result.failed) &&
+            add_json_bool(response, "backup_created",
+                          result.backup_created);
+  for (size_t i = 0; ok && i < result.item_count; ++i) {
+    struct json_object *item = json_object_new_object();
+    if (!item) {
+      ok = false;
+      break;
+    }
+    bool item_ok =
+        add_json_string(item, "title_id", result.items[i].title_id) &&
+        add_json_string(item, "action", result.items[i].action) &&
+        add_json_string(item, "detail", result.items[i].detail);
+    if (!item_ok || json_object_array_add(items, item) != 0) {
+      json_object_put(item);
+      ok = false;
+      break;
+    }
+  }
+  if (ok)
+    ok = add_json_value(response, "items", items) &&
+         add_json_string(response, "backup_path",
+                         result.backup_created ? result.backup_path : "");
+  else
+    json_object_put(items);
+  sm_db_rebuild_result_free(&result);
+  if (!ok) {
     json_object_put(response);
     send_out_of_memory_response(fd);
     return;
@@ -3222,6 +3312,8 @@ static void dispatch_request(struct MHD_Connection *connection,
     handle_kernel_log(connection, json);
   } else if (strcmp(route, SM_API_ROUTE_SCAN) == 0) {
     handle_scan(connection, json);
+  } else if (strcmp(route, SM_API_ROUTE_DATABASE_REBUILD) == 0) {
+    handle_database_rebuild(connection);
   } else if (strcmp(route, SM_API_ROUTE_PACKAGES) == 0) {
     handle_file_listing(connection, json, true);
   } else if (strcmp(route, SM_API_ROUTE_FILES) == 0) {

@@ -36,6 +36,7 @@
 #define SM_API_ROUTE_DEBUG_LOG "/api/v1/debug-log"
 #define SM_API_ROUTE_KERNEL_LOG "/api/v1/kernel-log"
 #define SM_API_ROUTE_SCAN "/api/v1/scan"
+#define SM_API_ROUTE_DATABASE_REBUILD "/api/v1/database/rebuild"
 #define SM_API_ROUTE_PACKAGES "/api/v1/packages"
 #define SM_API_ROUTE_FILES "/api/v1/files"
 #define SM_API_ROUTE_DIRECTORY_CREATE "/api/v1/files/mkdir"

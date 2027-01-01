@@ -499,6 +499,18 @@ bool sm_manual_reconcile_deleted_titles(
     if (app_db_title_list_contains(app_db_titles, entry->title_id))
       continue;
 
+    // A database restore/rebuild can remove app.db rows while the source is
+    // still present. Keep the manual entry and let the next scan re-register.
+    struct stat st;
+    if (entry->path[0] != '\0' && stat(entry->path, &st) == 0) {
+      clear_register_attempts(entry->title_id);
+      clear_failed_mount_attempts(entry->title_id);
+      log_debug("  [MANUAL] title missing from app.db but source exists, "
+                "keeping manual entry: %s (%s)",
+                entry->title_name, entry->title_id);
+      continue;
+    }
+
     entry->status = MANUAL_STATUS_DELETED;
     entry->remove_from_list = true;
     sm_install_forget_pending_title(entry->title_id);

@@ -1002,6 +1002,10 @@
                 <label class="setting-row console-setting"><span data-i18n="autoRemoveDelay">Removal delay (seconds)</span><input id="autoRemoveMissingDelay" form="settingsForm" type="number" min="1" max="86400" step="1" value="300" required></label>
                 <label class="check console-setting"><span data-i18n="calculateSize">Calculate size</span><input id="includeSize" type="checkbox" role="switch"></label>
               </div>
+              <div class="panel console-wide"><h3 data-i18n="databaseRepair">Database repair</h3>
+                <p class="subtle console-hint" data-i18n="rebuildDatabaseHint">Scan installed games and restore missing app.db/appinfo.db entries. A backup is created first. Run only when needed.</p>
+                <div class="settings-actions"><button class="btn" id="rebuildDatabaseBtn" type="button" data-i18n="rebuildDatabase">Rebuild database</button></div>
+              </div>
             </div>
           </section>
           <section class="console-pane" id="consoleSources" data-console-pane="sources" hidden aria-labelledby="sourcesHeading">
@@ -3048,6 +3052,22 @@
       translations["en-GB"] = translations["en-US"];
       translations["es-MX"] = translations["es-ES"];
       translations["fr-CA"] = translations["fr-FR"];
+      Object.assign(translations["en-US"], {
+        databaseRepair: "Database repair",
+        rebuildDatabase: "Rebuild database",
+        rebuildDatabaseHint: "Scan installed games and restore missing app.db/appinfo.db entries. A backup is created first. Run only when needed.",
+        rebuildDatabaseConfirm: "Rebuild the game database for installed games?\n\nMissing app.db/appinfo.db entries will be written. A backup of both databases is created first; close all games before continuing.",
+        rebuildDatabaseDone: "Database rebuild complete: {restored} restored, {skipped} skipped, {failed} failed.",
+        busyDbRebuild: "A database rebuild is already running"
+      });
+      Object.assign(translations["it-IT"], {
+        databaseRepair: "Riparazione database",
+        rebuildDatabase: "Ricostruisci database",
+        rebuildDatabaseHint: "Scansiona i giochi installati e ripristina le voci mancanti in app.db/appinfo.db. Prima viene creato un backup. Eseguire solo se necessario.",
+        rebuildDatabaseConfirm: "Ricostruire il database dei giochi installati?\n\nVerranno scritte le voci mancanti in app.db/appinfo.db. Prima viene creato un backup di entrambi i database; chiudi tutti i giochi prima di continuare.",
+        rebuildDatabaseDone: "Ricostruzione database completata: {restored} ripristinati, {skipped} saltati, {failed} falliti.",
+        busyDbRebuild: "Una ricostruzione del database è già in corso"
+      });
       const byteUnits = {
         "ja-JP": ["バイト", "KiB", "MiB", "GiB", "TiB"],
         "en-US": ["B", "KiB", "MiB", "GiB", "TiB"],
@@ -3197,6 +3217,7 @@
         unpack_mounted: "busyUnpackMounted",
         storage_busy: "busyStorage",
         storage_unavailable: "busyStorageUnavailable",
+        db_rebuild_busy: "busyDbRebuild",
         pkg_invalid: "packageInvalid", pkg_base_missing: "packageBaseMissing", pkg_already_installed: "packageInstalled", pkg_queued: "packageQueued", pkg_queue_full: "packageQueueFull",
         pkg_stream_lost: "packageStreamLost", pkg_source_changed: "sourceUnavailable"
       };
@@ -4161,6 +4182,29 @@
         } finally {
           $("scanBtn").disabled = false;
           $("consoleScan").disabled = false;
+        }
+      }
+
+      async function requestDatabaseRebuild() {
+        if (!await confirmAction(t("rebuildDatabaseConfirm"))) return;
+        const button = $("rebuildDatabaseBtn");
+        button.disabled = true;
+        try {
+          const result = await api("/database/rebuild", {});
+          const message = t("rebuildDatabaseDone", {
+            restored: result.restored || 0,
+            skipped: result.skipped || 0,
+            failed: result.failed || 0
+          });
+          logActivity(message, result.failed ? "error" : "ok");
+          toast(message, Boolean(result.failed));
+          setTimeout(refreshAll, 1200);
+        } catch (error) {
+          const message = errorMessage(error);
+          logActivity(message, "error");
+          toast(message, true);
+        } finally {
+          button.disabled = false;
         }
       }
 
@@ -5973,6 +6017,7 @@
         button.addEventListener("click", () => selectConsolePane(button.dataset.consoleSection));
       });
       $("consoleScan").addEventListener("click", requestScan);
+      $("rebuildDatabaseBtn").addEventListener("click", requestDatabaseRebuild);
       if (playStationBrowser) {
         document.addEventListener("mouseover", event => {
           const target = event.target.closest("button, input, select, textarea");
