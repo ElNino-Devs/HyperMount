@@ -63,6 +63,7 @@ typedef struct {
   char dl[64];
   char hub[80];
   char metadata_path[160];
+  char org_root[96];
   char org_path[192];
   char icon0[288];
   char pic0[288];
@@ -142,10 +143,17 @@ static const char *const k_rebuild_langs[31] = {
 
 static const struct {
   const char *root;
+  const char *org_root;
   int internal;
+  int can_restore;
 } k_pkg_roots[] = {
-    {APP_BASE, 1},
-    {"/mnt/ext1/user/app", 0},
+    {APP_BASE, APP_BASE, 1, 1},
+    {"/mnt/ext1/user/app", "/mnt/ext1/user/app", 0, 1},
+    {"/mnt/ext1/ps5/user/app", "/mnt/ext1/ps5/user/app", 0, 1},
+    // Extended USB storage uses a different app.db layout; packages found
+    // there are reported but not rewritten without a verified row pattern.
+    {"/mnt/ext0/user/app", "/mnt/ext0/user/app", 0, 0},
+    {"/mnt/ext0/ps5/user/app", "/mnt/ext0/ps5/user/app", 0, 0},
 };
 
 static uint32_t be32(const uint8_t *p) {
@@ -725,12 +733,12 @@ static void ctx_set_common_paths(rebuild_ctx_t *ctx) {
   snprintf(ctx->hub, sizeof(ctx->hub), "pshome:gamehub?titleId=%s", ctx->tid);
   snprintf(ctx->metadata_path, sizeof(ctx->metadata_path), "%s/%s",
            APPMETA_BASE, ctx->tid);
-  if (ctx->internal)
-    snprintf(ctx->org_path, sizeof(ctx->org_path), "%s/%s", APP_BASE,
-             ctx->tid);
-  else
-    snprintf(ctx->org_path, sizeof(ctx->org_path), "/mnt/ext1/user/app/%s",
-             ctx->tid);
+  const char *org_root = ctx->org_root[0]
+                             ? ctx->org_root
+                             : (ctx->internal ? APP_BASE
+                                              : "/mnt/ext1/user/app");
+  snprintf(ctx->org_path, sizeof(ctx->org_path), "%s/%s", org_root,
+           ctx->tid);
   ctx->now = (int64_t)time(NULL);
   format_utc_time(ctx->now, ctx->nows);
   format_utc_time(ctx->now + 2, ctx->mtime_s);
@@ -2372,10 +2380,86 @@ static int parse_package_metadata(const pkg_catalog_t *cat,
   return rc;
 }
 
+static bool appmeta_file_present(const char *title_id) {
+  char path[MAX_PATH];
+  int n = snprintf(path, sizeof(path), "%s/%s/param.json", APPMETA_BASE,
+                   title_id);
+  if (n > 0 && (size_t)n < sizeof(path) && access(path, R_OK) == 0)
+    return true;
+  n = snprintf(path, sizeof(path), "%s/%s/param.sfo", APPMETA_BASE, title_id);
+  return n > 0 && (size_t)n < sizeof(path) && access(path, R_OK) == 0;
+}
+
+static bool link_target_exists(const char *link_path) {
+  FILE *f = fopen(link_path, "r");
+  if (!f)
+    return false;
+  char line[MAX_PATH];
+  bool ok = fgets(line, sizeof(line), f) != NULL;
+  fclose(f);
+  if (!ok)
+    return false;
+  line[strcspn(line, "\r\n")] = '\0';
+  if (line[0] == '\0')
+    return false;
+  struct stat st;
+  return stat(line, &st) == 0;
+}
+
+static bool cleanup_stale_mount_links(const char *title_id) {
+  char link_path[MAX_PATH];
+  char image_link[MAX_PATH];
+  int n1 = snprintf(link_path, sizeof(link_path), "%s/%s/mount.lnk", APP_BASE,
+                    title_id);
+  int n2 = snprintf(image_link, sizeof(image_link),
+                    "%s/%s/mount_img.lnk", APP_BASE, title_id);
+  if (n1 <= 0 || (size_t)n1 >= sizeof(link_path) || n2 <= 0 ||
+      (size_t)n2 >= sizeof(image_link))
+    return false;
+  bool changed = false;
+  if (access(link_path, F_OK) == 0 && !link_target_exists(link_path)) {
+    if (unlink(link_path) == 0) {
+      log_debug("  [DBREBUILD] removed stale mount link: %s", link_path);
+      changed = true;
+    }
+  }
+  if (access(image_link, F_OK) == 0 && !link_target_exists(image_link)) {
+    if (unlink(image_link) == 0) {
+      log_debug("  [DBREBUILD] removed stale image link: %s", image_link);
+      changed = true;
+    }
+  }
+  return changed;
+}
+
+static bool refresh_missing_metadata(const char *pkg_path,
+                                     const char *title_id, const char *org_root,
+                                     int internal) {
+  if (appmeta_file_present(title_id))
+    return false;
+  pkg_catalog_t cat;
+  char err[160];
+  if (cat_open(&cat, pkg_path, err, sizeof(err)) != 0)
+    return false;
+  rebuild_ctx_t ctx;
+  memset(&ctx, 0, sizeof(ctx));
+  (void)strlcpy(ctx.tid, title_id, sizeof(ctx.tid));
+  (void)strlcpy(ctx.org_root, org_root, sizeof(ctx.org_root));
+  ctx.ps4 = cat.ps4;
+  ctx.internal = internal;
+  bool repaired = false;
+  if (parse_package_metadata(&cat, &ctx, err, sizeof(err)) == 0 &&
+      stage_metadata(&cat, &ctx) == 0)
+    repaired = true;
+  cat_close(&cat);
+  return repaired;
+}
+
 static int process_package(sqlite3 *db, rebuild_schema_t *schema,
                            sm_db_rebuild_result_t *result,
                            const char *pkg_path, const char *title_id,
-                           int internal, bool *backup_created) {
+                           const char *org_root, int internal, int can_restore,
+                           bool *backup_created) {
   struct stat st;
   if (lstat(pkg_path, &st) != 0 || !S_ISREG(st.st_mode)) {
     add_result_item(result, title_id, "failed", "app.pkg not accessible");
@@ -2395,7 +2479,23 @@ static int process_package(sqlite3 *db, rebuild_schema_t *schema,
     return 0;
   }
   if (db_title_exists(db, title_id)) {
-    add_result_item(result, title_id, "skipped", "already in app.db");
+    bool metadata_refreshed =
+        refresh_missing_metadata(pkg_path, title_id, org_root, internal);
+    bool links_cleaned = cleanup_stale_mount_links(title_id);
+    const char *detail = "already in app.db";
+    if (links_cleaned)
+      detail = metadata_refreshed
+                   ? "already in app.db; metadata refreshed; stale mount link removed"
+                   : "already in app.db; stale mount link removed";
+    else if (metadata_refreshed)
+      detail = "already in app.db; metadata refreshed";
+    add_result_item(result, title_id, "skipped", detail);
+    result->skipped++;
+    return 0;
+  }
+  if (!can_restore) {
+    add_result_item(result, title_id, "skipped",
+                    "installed on external USB storage (not supported yet)");
     result->skipped++;
     return 0;
   }
@@ -2410,6 +2510,7 @@ static int process_package(sqlite3 *db, rebuild_schema_t *schema,
   rebuild_ctx_t ctx;
   memset(&ctx, 0, sizeof(ctx));
   (void)strlcpy(ctx.tid, title_id, sizeof(ctx.tid));
+  (void)strlcpy(ctx.org_root, org_root, sizeof(ctx.org_root));
   ctx.ps4 = cat.ps4;
   ctx.internal = internal;
   ctx.pkg_size = (uint64_t)st.st_size;
@@ -2475,7 +2576,8 @@ static int process_package(sqlite3 *db, rebuild_schema_t *schema,
 
 static int scan_package_root(sqlite3 *db, rebuild_schema_t *schema,
                              sm_db_rebuild_result_t *result,
-                             const char *root, int internal,
+                             const char *root, const char *org_root,
+                             int internal, int can_restore,
                              bool *backup_created) {
   DIR *dir = opendir(root);
   if (!dir) {
@@ -2504,8 +2606,8 @@ static int scan_package_root(sqlite3 *db, rebuild_schema_t *schema,
       break;
     }
     result->found++;
-    rc = process_package(db, schema, result, pkg_path, entry->d_name, internal,
-                         backup_created);
+    rc = process_package(db, schema, result, pkg_path, entry->d_name, org_root,
+                         internal, can_restore, backup_created);
     if (rc)
       break;
   }
@@ -2550,7 +2652,8 @@ int sm_db_rebuild_run(sm_db_rebuild_result_t *result) {
             schema.group_tbl);
   for (size_t i = 0; i < sizeof(k_pkg_roots) / sizeof(k_pkg_roots[0]); ++i) {
     rc = scan_package_root(db, &schema, result, k_pkg_roots[i].root,
-                           k_pkg_roots[i].internal, &backup_created);
+                           k_pkg_roots[i].org_root, k_pkg_roots[i].internal,
+                           k_pkg_roots[i].can_restore, &backup_created);
     if (rc)
       break;
   }

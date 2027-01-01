@@ -580,10 +580,105 @@ static bool copy_legacy_file(const char *src, const char *dst) {
   return ok;
 }
 
+static char *trim_ini_line(char *line) {
+  while (*line == ' ' || *line == '\t')
+    line++;
+  size_t len = strlen(line);
+  while (len > 0 && (line[len - 1u] == '\n' || line[len - 1u] == '\r' ||
+                     line[len - 1u] == ' ' || line[len - 1u] == '\t'))
+    line[--len] = '\0';
+  return line;
+}
+
+static bool ini_line_has_key(const char *line, const char *key) {
+  char *eq = strchr(line, '=');
+  if (!eq)
+    return false;
+  char *end = eq;
+  while (end > line && (end[-1] == ' ' || end[-1] == '\t'))
+    end--;
+  size_t len = (size_t)(end - line);
+  return strlen(key) == len && strncasecmp(line, key, len) == 0;
+}
+
+static bool ini_file_has_key(const char *path, const char *key) {
+  FILE *f = fopen(path, "r");
+  if (!f)
+    return false;
+  bool found = false;
+  char line[1024];
+  while (fgets(line, sizeof(line), f)) {
+    char *trimmed = trim_ini_line(line);
+    if (trimmed[0] == '\0' || trimmed[0] == '#')
+      continue;
+    if (ini_line_has_key(trimmed, key)) {
+      found = true;
+      break;
+    }
+  }
+  fclose(f);
+  return found;
+}
+
+static bool ini_file_has_active_settings(const char *path) {
+  FILE *f = fopen(path, "r");
+  if (!f)
+    return false;
+  bool found = false;
+  char line[1024];
+  while (fgets(line, sizeof(line), f)) {
+    char *trimmed = trim_ini_line(line);
+    if (trimmed[0] != '\0' && trimmed[0] != '#') {
+      found = true;
+      break;
+    }
+  }
+  fclose(f);
+  return found;
+}
+
+static bool append_legacy_scanpaths(const char *src, const char *dst) {
+  FILE *in = fopen(src, "r");
+  if (!in)
+    return false;
+  int out = open(dst, O_WRONLY | O_APPEND);
+  if (out < 0) {
+    fclose(in);
+    return false;
+  }
+  char line[1024];
+  bool wrote_header = false;
+  while (fgets(line, sizeof(line), in)) {
+    char *trimmed = trim_ini_line(line);
+    if (trimmed[0] == '\0' || trimmed[0] == '#')
+      continue;
+    if (!ini_line_has_key(trimmed, "scanpath"))
+      continue;
+    if (!wrote_header) {
+      const char *header = "\n# Migrated scan paths from /data/shadowmount/config.ini\n";
+      if (write(out, header, strlen(header)) < 0) {
+        close(out);
+        fclose(in);
+        return false;
+      }
+      wrote_header = true;
+    }
+    if (write(out, trimmed, strlen(trimmed)) < 0 || write(out, "\n", 1) != 1) {
+      close(out);
+      fclose(in);
+      return false;
+    }
+  }
+  fclose(in);
+  return close(out) == 0;
+}
+
 static void migrate_legacy_hypermount_data(void) {
   if (mkdir("/data/hypermount", 0777) != 0 && errno != EEXIST)
     return;
-  static const char *const names[] = {"config.ini", "manual.lst", "autotune.ini"};
+  static const char *const names[] = {"config.ini", "manual.lst",
+                                      "manual.status", "autotune.ini",
+                                      "smb.json"};
   for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
     char src[MAX_PATH], dst[MAX_PATH];
     int ns = snprintf(src, sizeof(src), "/data/shadowmount/%s", names[i]);
@@ -593,6 +688,32 @@ static void migrate_legacy_hypermount_data(void) {
       continue;
     if (access(dst, F_OK) != 0 && access(src, R_OK) == 0)
       (void)copy_legacy_file(src, dst);
+  }
+
+  // HyperMount may have created the default template before this migration
+  // ran on an earlier build. Replace an untouched template with the legacy
+  // config, or at least import custom scan paths that would otherwise be lost.
+  const char *legacy_config = "/data/shadowmount/config.ini";
+  const char *new_config = CONFIG_FILE;
+  if (access(legacy_config, R_OK) != 0)
+    return;
+  if (access(new_config, F_OK) != 0) {
+    if (copy_legacy_file(legacy_config, new_config))
+      printf("[CFG] Migrated legacy config: %s -> %s\n", legacy_config,
+             new_config);
+    return;
+  }
+  if (!ini_file_has_active_settings(new_config)) {
+    if (copy_legacy_file(legacy_config, new_config))
+      printf("[CFG] Replaced default template with legacy config: %s\n",
+             new_config);
+    return;
+  }
+  if (!ini_file_has_key(new_config, "scanpath") &&
+      ini_file_has_key(legacy_config, "scanpath")) {
+    if (append_legacy_scanpaths(legacy_config, new_config))
+      printf("[CFG] Imported legacy scanpath entries from %s\n",
+             legacy_config);
   }
 }
 
@@ -606,6 +727,7 @@ int main(void) {
   install_signal_handlers();
 
   mkdir(LOG_DIR, 0777);
+  migrate_legacy_hypermount_data();
   ensure_runtime_config_file();
   existing_pid = find_pid_by_name(PAYLOAD_NAME, true);
   if (existing_pid < 0) {
@@ -642,7 +764,6 @@ int main(void) {
 
   (void)unlink(LOG_FILE_PREV);
   (void)rename(LOG_FILE, LOG_FILE_PREV);
-  migrate_legacy_hypermount_data();
   if (!sm_scanner_init())
     log_debug("  [SCAN] scanner service init incomplete; steady-state scanner will stop if initialization cannot be completed");
 
