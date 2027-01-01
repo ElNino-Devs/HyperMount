@@ -2461,7 +2461,7 @@ static int process_package(sqlite3 *db, rebuild_schema_t *schema,
                            const char *org_root, int internal, int can_restore,
                            bool *backup_created) {
   struct stat st;
-  if (lstat(pkg_path, &st) != 0 || !S_ISREG(st.st_mode)) {
+  if (stat(pkg_path, &st) != 0 || !S_ISREG(st.st_mode)) {
     add_result_item(result, title_id, "failed", "app.pkg not accessible");
     result->failed++;
     return 0;
@@ -2581,26 +2581,32 @@ static int scan_package_root(sqlite3 *db, rebuild_schema_t *schema,
                              bool *backup_created) {
   DIR *dir = opendir(root);
   if (!dir) {
-    if (errno == ENOENT || errno == ENOTDIR)
+    if (errno == ENOENT || errno == ENOTDIR) {
+      log_debug("  [DBREBUILD] root %s: missing", root);
       return 0;
+    }
     log_debug("  [DBREBUILD] cannot open %s: %s", root, strerror(errno));
     return 0;
   }
   struct dirent *entry;
   int rc = 0;
+  int title_dirs = 0;
+  int packages = 0;
   while ((entry = readdir(dir)) != NULL) {
     if (entry->d_name[0] == '.')
       continue;
     if (!is_valid_title_id(entry->d_name))
       continue;
+    title_dirs++;
     char pkg_path[MAX_PATH];
     int written = snprintf(pkg_path, sizeof(pkg_path), "%s/%s/app.pkg", root,
                            entry->d_name);
     if (written <= 0 || (size_t)written >= sizeof(pkg_path))
       continue;
     struct stat st;
-    if (lstat(pkg_path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0)
+    if (stat(pkg_path, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size <= 0)
       continue;
+    packages++;
     if (should_stop_requested() || runtime_sleep_mode_active()) {
       rc = ECANCELED;
       break;
@@ -2612,7 +2618,42 @@ static int scan_package_root(sqlite3 *db, rebuild_schema_t *schema,
       break;
   }
   closedir(dir);
+  log_debug("  [DBREBUILD] root %s: title_dirs=%d packages=%d", root,
+            title_dirs, packages);
   return rc;
+}
+
+static void log_app_db_install_records(sqlite3 *db) {
+  static const char sql[] =
+      "SELECT titleId, metaDataPath, AppInfoJson FROM tbl_contentinfo "
+      "WHERE titleId != '' ORDER BY titleId;";
+  sqlite3_stmt *stmt = NULL;
+  if (sqlite3_prepare_v2(db, sql, -1, &stmt, NULL) != SQLITE_OK)
+    return;
+  while (sqlite3_step(stmt) == SQLITE_ROW) {
+    const char *tid = (const char *)sqlite3_column_text(stmt, 0);
+    if (!tid || !is_valid_title_id(tid))
+      continue;
+    const char *meta = (const char *)sqlite3_column_text(stmt, 1);
+    const char *appinfo = (const char *)sqlite3_column_text(stmt, 2);
+    char org_path[192] = "";
+    if (appinfo && appinfo[0]) {
+      struct json_object *root = json_tokener_parse(appinfo);
+      if (json_object_is_type(root, json_type_object)) {
+        struct json_object *value = NULL;
+        if (json_object_object_get_ex(root, "_org_path", &value) &&
+            json_object_is_type(value, json_type_string)) {
+          (void)strlcpy(org_path, json_object_get_string(value),
+                        sizeof(org_path));
+        }
+      }
+      if (root)
+        json_object_put(root);
+    }
+    log_debug("  [DBREBUILD] app.db %s: meta=%s org=%s", tid,
+              meta ? meta : "", org_path);
+  }
+  sqlite3_finalize(stmt);
 }
 
 int sm_db_rebuild_run(sm_db_rebuild_result_t *result) {
@@ -2650,6 +2691,7 @@ int sm_db_rebuild_run(sm_db_rebuild_result_t *result) {
   }
   log_debug("  [DBREBUILD] start: users=%d group=%s", schema.n_users,
             schema.group_tbl);
+  log_app_db_install_records(db);
   for (size_t i = 0; i < sizeof(k_pkg_roots) / sizeof(k_pkg_roots[0]); ++i) {
     rc = scan_package_root(db, &schema, result, k_pkg_roots[i].root,
                            k_pkg_roots[i].org_root, k_pkg_roots[i].internal,

@@ -1710,8 +1710,10 @@ static void collect_scan_candidates_from_registered_links(
     return;
 
   DIR *dir = opendir(APP_BASE);
-  if (!dir)
+  if (!dir) {
+    log_debug("  [REGSCAN] cannot open %s: %s", APP_BASE, strerror(errno));
     return;
+  }
 
   int checked = 0;
   int found = 0;
@@ -1737,9 +1739,8 @@ static void collect_scan_candidates_from_registered_links(
     }
   }
   closedir(dir);
-  if (checked > 0)
-    log_debug("  [REGSCAN] checked %d registered source(s), %d candidate(s)",
-              checked, found);
+  log_debug("  [REGSCAN] checked %d registered source(s), %d candidate(s)",
+            checked, found);
 }
 
 static void uninstall_blocked_ppsa_titles(
